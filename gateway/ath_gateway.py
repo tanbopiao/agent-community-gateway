@@ -6,11 +6,11 @@ ATH 智能体可信握手协议网关 · 云端中枢接入件 v0.1
 模式: 网关模式 (Agent -> ATH Gateway -> 后端服务), 纯标准库, 零第三方依赖
 说明: 首版签名采用 HMAC-SHA256 对称证明 (demo 参考实现同口径), Ed25519 非对称升级列入 ATH 2.0 对照项
 """
-import json, hmac, hashlib, secrets, time, os, sys
+import json, hmac, hashlib, secrets, time, os, sys, threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-DATA_DIR = os.path.join(BASE_DIR, "data")
+DATA_DIR = os.environ.get("ATH_DATA_DIR") or os.path.join(BASE_DIR, "data")
 os.makedirs(DATA_DIR, exist_ok=True)
 KEYS_FILE = os.path.join(DATA_DIR, "keys.json")
 AGENTS_FILE = os.path.join(DATA_DIR, "agents.json")
@@ -40,11 +40,15 @@ def save_json(path, obj):
     os.replace(tmp, path)
 
 
+AUDIT_LOCK = threading.Lock()
+
+
 def audit(event, **kw):
     rec = {"ts": int(time.time()), "event": event}
     rec.update(kw)
-    with open(AUDIT_FILE, "a", encoding="utf-8") as f:
-        f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+    with AUDIT_LOCK:  # P2 修复: 审计追加加锁, 防并发交错写
+        with open(AUDIT_FILE, "a", encoding="utf-8") as f:
+            f.write(json.dumps(rec, ensure_ascii=False) + "\n")
 
 
 KEYS = load_json(KEYS_FILE, None)
@@ -70,6 +74,39 @@ class State:
     handshakes = {}   # hs_id -> {client_did, nonce_a, ts}
     pending_auth = {} # request_id -> {client_did, user_id, requested, ts}
     revoked = set()   # jti 吊销名单
+    used_nonces = {}  # P2 修复: nonce_a -> ts, 防重放 (单次有效)
+    rate = {}         # P2 修复: ip -> [window_start, count], 端点限流
+
+
+STATE_LOCK = threading.Lock()  # P2 修复: 状态表并发访问加锁
+
+
+def gc_state(now=None):
+    """P2 修复: 过期状态清理。每次进入 POST 入口调用, 清理超时握手/授权/nonce。"""
+    now = now or int(time.time())
+    with STATE_LOCK:
+        for hs_id in [k for k, v in State.handshakes.items() if now - v["ts"] > HANDSHAKE_TTL]:
+            State.handshakes.pop(hs_id, None)
+        for rid in [k for k, v in State.pending_auth.items() if now - v["ts"] > AUTH_TTL]:
+            State.pending_auth.pop(rid, None)
+        for n in [k for k, ts in State.used_nonces.items() if now - ts > HANDSHAKE_TTL]:
+            State.used_nonces.pop(n, None)
+
+
+RATE_LIMIT = int(os.environ.get("ATH_RATE_LIMIT", "120"))  # 每 IP 每窗口(60s) POST 上限
+RATE_WINDOW = 60
+
+
+def rate_allow(ip):
+    """P2 修复: 每 IP 固定窗口限流, 超限返回 False。"""
+    now = int(time.time())
+    with STATE_LOCK:
+        win, cnt = State.rate.get(ip, [now, 0])
+        if now - win >= RATE_WINDOW:
+            win, cnt = now, 0
+        cnt += 1
+        State.rate[ip] = [win, cnt]
+    return cnt <= RATE_LIMIT
 
 
 def b64url(data: bytes) -> str:
@@ -179,6 +216,10 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---------- POST ----------
     def do_POST(self):
+        gc_state()  # P2 修复: 过期状态清理
+        if not rate_allow(self.client_address[0]):  # P2 修复: 端点限流
+            audit("rate_limited", ip=self.client_address[0], path=self.path)
+            return self._send(429, {"error": "too_many_requests"})
         try:
             req = self._body()
         except Exception:
@@ -192,10 +233,17 @@ class Handler(BaseHTTPRequestHandler):
             if not client_did.startswith("did:ath:") or not nonce_a:
                 audit("handshake_init_rejected", client_did=client_did)
                 return self._send(400, {"error": "invalid_request"})
+            with STATE_LOCK:  # P2 修复: nonce 单次有效, 重放拒绝
+                if nonce_a in State.used_nonces:
+                    audit("nonce_replay_rejected", client_did=client_did)
+                    return self._send(401, {"error": "nonce_replayed"})
+                State.used_nonces[nonce_a] = now
             hs_id = secrets.token_hex(8)
-            State.handshakes[hs_id] = {"client_did": client_did, "nonce_a": nonce_a, "ts": now}
+            with STATE_LOCK:
+                State.handshakes[hs_id] = {"client_did": client_did, "nonce_a": nonce_a, "ts": now}
             nonce_b = secrets.token_hex(16)
-            State.handshakes[hs_id]["nonce_b"] = nonce_b
+            with STATE_LOCK:
+                State.handshakes[hs_id]["nonce_b"] = nonce_b
             resp = {"type": "handshake_response", "hs_id": hs_id, "server_did": GATEWAY_DID,
                     "version": ATH_VERSION, "capabilities": ["HMAC-SHA256"],
                     "nonce": nonce_b, "signature": sign(nonce_a + "." + client_did),
@@ -220,7 +268,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(401, {"error": "identity_verification_failed"})
             if client["did"] != hs["client_did"]:
                 return self._send(401, {"error": "did_mismatch"})
-            hs["verified"] = True
+            if hs.get("verified"):  # P2 修复: 握手单次有效, 防重复验证
+                return self._send(401, {"error": "handshake_already_verified"})
+            with STATE_LOCK:
+                hs["verified"] = True
             audit("identity_ok", hs_id=req.get("hs_id"), client_did=client["did"])
             return self._send(200, {"type": "identity_result", "success": True,
                                     "metadata": {"scopes_supported": SERVICE_POLICY,
@@ -315,9 +366,14 @@ def seed_default_agent():
     audit("agent_seeded", client_id=cid)
 
 
+class AthServer(ThreadingHTTPServer):
+    daemon_threads = True
+    request_queue_size = 128  # P2 修复: 提高并发积压队列, 防高并发下连接被弃
+
+
 if __name__ == "__main__":
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 9130
     seed_default_agent()
     audit("gateway_start", port=port)
     print(f"ATH Gateway v{ATH_VERSION} listening on :{port}  did={GATEWAY_DID}", flush=True)
-    ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
+    AthServer(("127.0.0.1", port), Handler).serve_forever()
