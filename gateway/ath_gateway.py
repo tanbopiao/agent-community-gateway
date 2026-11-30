@@ -28,6 +28,9 @@ SERVICE_POLICY = ["a2a:discover", "a2a:tasks:read", "a2a:tasks:write", "truth:re
 USER_CONFIRM_SECRET = os.environ.get("ATH_USER_CONFIRM_SECRET", "").encode()
 REGISTRATION_SECRET = os.environ.get("ATH_REGISTRATION_SECRET", "").encode()
 
+# P5 整改(2026-12-01): 预授权凭证有效期, 超窗即拒 (fail-closed)
+PREAUTH_TTL = int(os.environ.get("ATH_PREAUTH_TTL", "86400"))
+
 # P4 整改(2026-12-01): 反向代理场景可信代理开关; 凭据文件受限权限
 TRUST_PROXY = os.environ.get("ATH_TRUST_PROXY", "0") == "1"
 
@@ -297,10 +300,16 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(401, {"error": "identity_verification_failed"})
             if client["did"] != hs["client_did"]:
                 return self._send(401, {"error": "did_mismatch"})
-            if hs.get("verified"):  # P2 修复: 握手单次有效, 防重复验证
-                return self._send(401, {"error": "handshake_already_verified"})
+            # P5 整改: 校验与置位在同一锁内原子完成, 消除并发重复验证的 TOCTOU 窗口
             with STATE_LOCK:
-                hs["verified"] = True
+                if hs.get("verified"):
+                    already = True
+                else:
+                    hs["verified"] = True
+                    already = False
+            if already:
+                audit("handshake_reverify_rejected", hs_id=req.get("hs_id"))
+                return self._send(401, {"error": "handshake_already_verified"})
             audit("identity_ok", hs_id=req.get("hs_id"), client_did=client["did"])
             return self._send(200, {"type": "identity_result", "success": True,
                                     "metadata": {"scopes_supported": SERVICE_POLICY,
@@ -327,7 +336,20 @@ class Handler(BaseHTTPRequestHandler):
             audit("auth_request", request_id=request_id, client_did=client["did"],
                   scopes=requested, pre_auth=bool(pre))
             # 有预授权凭证且匹配 -> 视为用户已同意 (步骤7 由预授权覆盖)
-            if pre and hmac.compare_digest(pre, sign("preauth:" + client["did"] + ":" + user_id)):
+            # P5 整改: 预授权凭证必带 pre_issued_at, 超过有效期或签名不符即显式拒绝 (fail-closed)
+            if pre:
+                try:
+                    issued_at = int(req.get("pre_issued_at"))
+                except (TypeError, ValueError):
+                    audit("preauth_rejected", request_id=request_id, reason="pre_issued_at_missing")
+                    return self._send(400, {"error": "invalid_pre_authorization",
+                                            "detail": "pre_issued_at required"})
+                if abs(now - issued_at) > PREAUTH_TTL:
+                    audit("preauth_rejected", request_id=request_id, reason="expired")
+                    return self._send(401, {"error": "pre_authorization_expired"})
+                if not hmac.compare_digest(pre, sign("preauth:" + client["did"] + ":" + user_id + ":" + str(issued_at))):
+                    audit("preauth_rejected", request_id=request_id, reason="signature_mismatch")
+                    return self._send(401, {"error": "pre_authorization_invalid"})
                 State.pending_auth[request_id]["user_consented"] = requested
                 audit("preauth_accepted", request_id=request_id)
             return self._send(200, {"type": "authorization_confirmation_request",
