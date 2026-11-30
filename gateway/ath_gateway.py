@@ -62,13 +62,69 @@ def save_json(path, obj):
 
 AUDIT_LOCK = threading.Lock()
 
+# P6 整改(2026-12-01): 审计账本哈希链——每条记录含 prev(前条哈希)与 hash(本条哈希),
+# hash = SHA-256(canonical(prev + 记录体)), 篡改任意历史记录即可验证发现。
+GENESIS_HASH = "0" * 64
+_last_hash = GENESIS_HASH
+
+
+def _load_last_hash():
+    """启动时从既有账本末行恢复链尾; 旧格式(无 hash 字段)记录视为链前历史。"""
+    try:
+        with open(AUDIT_FILE, "r", encoding="utf-8") as f:
+            last = None
+            for line in f:
+                line = line.strip()
+                if line:
+                    last = line
+        if last:
+            rec = json.loads(last)
+            return rec.get("hash") or GENESIS_HASH
+    except Exception:
+        pass
+    return GENESIS_HASH
+
+
+_last_hash = _load_last_hash()
+
+
+def _chain_hash(rec: dict) -> str:
+    body = json.dumps(rec, ensure_ascii=False, sort_keys=True)
+    return hashlib.sha256(body.encode()).hexdigest()
+
 
 def audit(event, **kw):
+    global _last_hash
     rec = {"ts": int(time.time()), "event": event}
     rec.update(kw)
     with AUDIT_LOCK:  # P2 修复: 审计追加加锁, 防并发交错写
+        rec["prev"] = _last_hash  # P6 整改: 链上追加
+        rec["hash"] = _chain_hash(rec)
+        _last_hash = rec["hash"]
         with open(AUDIT_FILE, "a", encoding="utf-8") as f:
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+
+
+def verify_audit_chain(path=None):
+    """P6 整改: 离线重放账本逐条验链。返回 (是否完整, 已验条数, 失败行号或 None)。
+    旧格式记录(无 hash 字段)视为链前历史, 不参与验链。"""
+    path = path or AUDIT_FILE
+    prev = GENESIS_HASH
+    n = 0
+    with open(path, "r", encoding="utf-8") as f:
+        for lineno, line in enumerate(f, 1):
+            line = line.strip()
+            if not line:
+                continue
+            rec = json.loads(line)
+            if "hash" not in rec:  # 旧格式: 链前历史
+                continue
+            stored = rec.pop("hash")
+            if rec.get("prev") != prev or stored != _chain_hash(rec):
+                return False, n, lineno
+            prev = stored
+            n += 1
+    return True, n, None
 
 
 KEYS = load_json(KEYS_FILE, None)
@@ -466,6 +522,11 @@ class AthServer(ThreadingHTTPServer):
 
 
 if __name__ == "__main__":
+    if len(sys.argv) > 1 and sys.argv[1] == "--verify-audit":
+        # P6 整改: 离线验链入口, 用法 python3 ath_gateway.py --verify-audit [账本路径]
+        ok, n, bad = verify_audit_chain(sys.argv[2] if len(sys.argv) > 2 else AUDIT_FILE)
+        print(json.dumps({"intact": ok, "verified": n, "bad_line": bad}, ensure_ascii=False))
+        sys.exit(0 if ok else 1)
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 9130
     seed_default_agent()
     audit("gateway_start", port=port)
