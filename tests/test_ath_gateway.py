@@ -3,9 +3,9 @@
 """ATH 网关功能测试套件 v1.0 —— 40 项核对题（评审锚点规范口径：客观项逐项附证据）
 
 用法: python3 tests/test_ath_gateway.py
-输出: 每项 PASS/FAIL 与证据行, 末尾汇总 37/37 或列出失败项。
+输出: 每项 PASS/FAIL 与证据行, 末尾汇总 43/43 或列出失败项。
 """
-import json, os, subprocess, sys, time, urllib.request, secrets, tempfile, shutil, threading
+import json, os, subprocess, sys, time, urllib.request, secrets, tempfile, shutil, threading, hashlib
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GW = os.path.join(ROOT, "gateway", "ath_gateway.py")
@@ -434,6 +434,52 @@ def main():
     finally:
         p40.terminate()
         shutil.rmtree(tmp40, ignore_errors=True)
+
+    # T41–T43 N4 整改核验 (2026-12-01): 链尾锚定——整本重写重算全链在无锚定时放行, 带锚定可发现
+    tmp41 = tempfile.mkdtemp(prefix="ath-t41-")
+    p41 = start_server(env_extra={"ATH_DATA_DIR": tmp41}, data_dir=tmp41)
+    time.sleep(0.3)
+    p41.terminate()
+    try:
+        ledger41 = os.path.join(tmp41, "audit.jsonl")
+        env41 = dict(os.environ, ATH_DATA_DIR=tmp41)
+        # T41 链尾锚定值导出
+        a = subprocess.run([sys.executable, GW, "--anchor-audit", ledger41],
+                           env=env41, capture_output=True, text=True)
+        ares = json.loads(a.stdout.strip())
+        last_hash = json.loads(open(ledger41, encoding="utf-8").read().splitlines()[-1])["hash"]
+        check("T41 链尾锚定值导出",
+              a.returncode == 0 and ares.get("tail") == last_hash and ares.get("chained_records", 0) > 0,
+              f"tail_match={ares.get('tail') == last_hash} records={ares.get('chained_records')}")
+        # T42 带期望链尾验链通过
+        v = subprocess.run([sys.executable, GW, "--verify-audit", ledger41, ares["tail"]],
+                           env=env41, capture_output=True, text=True)
+        vres = json.loads(v.stdout.strip())
+        check("T42 期望链尾验链通过", v.returncode == 0 and vres.get("anchored") is True,
+              f"anchored={vres.get('anchored')}")
+        # T43 整本重写重算全链: 无锚定验链放行(intact=true), 带锚定发现(anchored=false, 退出码非 0)
+        lines = [json.loads(l) for l in open(ledger41, encoding="utf-8").read().splitlines() if l.strip()]
+        prev43 = "0" * 64
+        for r in lines:
+            r["event"] = str(r.get("event", "")) + "_rewritten"
+            r["prev"] = prev43
+            r.pop("hash", None)
+            r["hash"] = hashlib.sha256(json.dumps(r, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+            prev43 = r["hash"]
+        rewritten = ledger41 + ".rewritten"
+        open(rewritten, "w", encoding="utf-8").write("\n".join(json.dumps(r, ensure_ascii=False) for r in lines) + "\n")
+        v1 = subprocess.run([sys.executable, GW, "--verify-audit", rewritten],
+                            env=env41, capture_output=True, text=True)
+        v1res = json.loads(v1.stdout.strip())
+        v2 = subprocess.run([sys.executable, GW, "--verify-audit", rewritten, ares["tail"]],
+                            env=env41, capture_output=True, text=True)
+        v2res = json.loads(v2.stdout.strip())
+        os.remove(rewritten)
+        check("T43 整本重写带锚定可发现",
+              v1res.get("intact") is True and v2res.get("anchored") is False and v2.returncode != 0,
+              f"intact={v1res.get('intact')} anchored={v2res.get('anchored')} rc={v2.returncode}")
+    finally:
+        shutil.rmtree(tmp41, ignore_errors=True)
 
     ok = sum(1 for _, c, _ in results if c)
     print(f"\n== 汇总: {ok}/{len(results)} ==")
