@@ -172,6 +172,9 @@ def gc_state(now=None):
             State.pending_auth.pop(rid, None)
         for n in [k for k, ts in State.used_nonces.items() if now - ts > HANDSHAKE_TTL]:
             State.used_nonces.pop(n, None)
+        # P3 整改: 限流窗口过期即清理, State.rate 不按 IP 无限累积
+        for ip in [k for k, v in State.rate.items() if now - v[0] >= RATE_WINDOW]:
+            State.rate.pop(ip, None)
 
 
 RATE_LIMIT = int(os.environ.get("ATH_RATE_LIMIT", "120"))  # 每 IP 每窗口(60s) POST 上限
@@ -311,6 +314,9 @@ class Handler(BaseHTTPRequestHandler):
         try:
             req = self._body()
         except Exception:
+            return self._send(400, {"error": "bad_json"})
+        if not isinstance(req, dict):  # P3 整改: 非对象 JSON 体统一 400, 防未捕获异常断连
+            audit("bad_body_type", ip=client_ip(self), path=self.path)
             return self._send(400, {"error": "bad_json"})
         now = int(time.time())
 
@@ -506,6 +512,8 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def seed_default_agent():
+    if os.environ.get("ATH_SEED_DEMO", "1") != "1":  # P3 整改: 置 0 可关闭示例接入方自动播种
+        return
     if AGENTS:
         return
     cid = "agent-demo-" + secrets.token_hex(4)
