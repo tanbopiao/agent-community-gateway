@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""ATH 网关功能测试套件 v1.0 —— 37 项核对题（评审锚点规范口径：客观项逐项附证据）
+"""ATH 网关功能测试套件 v1.0 —— 40 项核对题（评审锚点规范口径：客观项逐项附证据）
 
 用法: python3 tests/test_ath_gateway.py
 输出: 每项 PASS/FAIL 与证据行, 末尾汇总 37/37 或列出失败项。
@@ -383,6 +383,57 @@ def main():
     finally:
         p4.terminate()
         shutil.rmtree(tmp4, ignore_errors=True)
+
+    # T38 非对象 JSON 体统一 400 (P3 整改: 防未捕获异常断连)
+    tmp38 = tempfile.mkdtemp(prefix="ath-t38-")
+    p38 = start_server(env_extra={"ATH_DATA_DIR": tmp38}, data_dir=tmp38)
+    try:
+        req = urllib.request.Request(BASE + "/ath/handshake/init", method="POST",
+                                     data=b"[1,2,3]", headers={"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=10) as r:
+                s38, body38 = r.status, json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            s38, body38 = e.code, json.loads(e.read() or b"{}")
+        check("T38 非对象JSON体拒绝", s38 == 400 and body38.get("error") == "bad_json",
+              f"status={s38}")
+    finally:
+        p38.terminate()
+        shutil.rmtree(tmp38, ignore_errors=True)
+
+    # T39 限流窗口过期清理 (P3 整改: State.rate 不按 IP 无限累积)
+    import importlib.util
+    tmp39 = tempfile.mkdtemp(prefix="ath-t39-")
+    _env_bak = os.environ.get("ATH_DATA_DIR")
+    os.environ["ATH_DATA_DIR"] = tmp39
+    try:
+        spec = importlib.util.spec_from_file_location("ath_gw_mod_t39", GW)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        now39 = int(time.time())
+        mod.State.rate["1.2.3.4"] = [now39 - mod.RATE_WINDOW - 1, 5]
+        mod.State.rate["5.6.7.8"] = [now39, 1]
+        mod.gc_state()
+        check("T39 限流窗口过期清理",
+              "1.2.3.4" not in mod.State.rate and "5.6.7.8" in mod.State.rate,
+              f"rate_keys={sorted(mod.State.rate)}")
+    finally:
+        if _env_bak is None:
+            os.environ.pop("ATH_DATA_DIR", None)
+        else:
+            os.environ["ATH_DATA_DIR"] = _env_bak
+        shutil.rmtree(tmp39, ignore_errors=True)
+
+    # T40 ATH_SEED_DEMO=0 关闭示例播种 (P3 整改: 生产部署可关闭演示接入方)
+    tmp40 = tempfile.mkdtemp(prefix="ath-t40-")
+    p40 = start_server(env_extra={"ATH_SEED_DEMO": "0", "ATH_DATA_DIR": tmp40}, data_dir=tmp40)
+    try:
+        time.sleep(0.5)
+        seeded = os.path.exists(os.path.join(tmp40, "agents.json"))
+        check("T40 播种开关生效", not seeded, f"agents_json_exists={seeded}")
+    finally:
+        p40.terminate()
+        shutil.rmtree(tmp40, ignore_errors=True)
 
     ok = sum(1 for _, c, _ in results if c)
     print(f"\n== 汇总: {ok}/{len(results)} ==")
