@@ -127,6 +127,25 @@ def verify_audit_chain(path=None):
     return True, n, None
 
 
+def audit_tail(path=None):
+    """N4 整改(2026-12-01): 导出账本链尾值, 供定期对外公布或接时间戳锚(TSA)。
+    返回 (链尾hash, 已链记录数); 无 hash 格式记录时链尾为创世值。"""
+    path = path or AUDIT_FILE
+    prev = GENESIS_HASH
+    n = 0
+    with open(path, "r", encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line:
+                continue
+            rec = json.loads(line)
+            if "hash" not in rec:
+                continue
+            prev = rec["hash"]
+            n += 1
+    return prev, n
+
+
 KEYS = load_json(KEYS_FILE, None)
 if not KEYS:
     KEYS = {"server_secret": secrets.token_hex(32), "created_at": int(time.time())}
@@ -531,10 +550,22 @@ class AthServer(ThreadingHTTPServer):
 
 if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1] == "--verify-audit":
-        # P6 整改: 离线验链入口, 用法 python3 ath_gateway.py --verify-audit [账本路径]
-        ok, n, bad = verify_audit_chain(sys.argv[2] if len(sys.argv) > 2 else AUDIT_FILE)
-        print(json.dumps({"intact": ok, "verified": n, "bad_line": bad}, ensure_ascii=False))
-        sys.exit(0 if ok else 1)
+        # P6 整改: 离线验链入口, 用法 python3 ath_gateway.py --verify-audit [账本路径] [期望链尾]
+        # N4 整改: 传入期望链尾(如定期公布的锚定值)时, 同时校验链尾一致——整本重写重算全链
+        # 虽可保持 intact, 但链尾与锚定值不符即发现。
+        ledger = sys.argv[2] if len(sys.argv) > 2 else AUDIT_FILE
+        expected = sys.argv[3] if len(sys.argv) > 3 else None
+        ok, n, bad = verify_audit_chain(ledger)
+        tail, _ = audit_tail(ledger)
+        anchored = None if expected is None else (ok and tail == expected)
+        print(json.dumps({"intact": ok, "verified": n, "bad_line": bad,
+                          "tail": tail, "anchored": anchored}, ensure_ascii=False))
+        sys.exit(0 if (ok and anchored is not False) else 1)
+    if len(sys.argv) > 1 and sys.argv[1] == "--anchor-audit":
+        # N4 整改: 导出链尾锚定值, 用法 python3 ath_gateway.py --anchor-audit [账本路径]
+        tail, n = audit_tail(sys.argv[2] if len(sys.argv) > 2 else AUDIT_FILE)
+        print(json.dumps({"tail": tail, "chained_records": n}, ensure_ascii=False))
+        sys.exit(0)
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 9130
     seed_default_agent()
     audit("gateway_start", port=port)
