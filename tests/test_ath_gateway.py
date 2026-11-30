@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""ATH 网关功能测试套件 v1.0 —— 35 项核对题（评审锚点规范口径：客观项逐项附证据）
+"""ATH 网关功能测试套件 v1.0 —— 37 项核对题（评审锚点规范口径：客观项逐项附证据）
 
 用法: python3 tests/test_ath_gateway.py
-输出: 每项 PASS/FAIL 与证据行, 末尾汇总 35/35 或列出失败项。
+输出: 每项 PASS/FAIL 与证据行, 末尾汇总 37/37 或列出失败项。
 """
 import json, os, subprocess, sys, time, urllib.request, secrets, tempfile, shutil, threading
 
@@ -126,6 +126,28 @@ def main():
         # T14 无令牌访问拒绝
         s, r = call("GET", "/ath/protected/resource")
         check("T14 无令牌访问拒绝", s == 401, f"status={s}")
+
+        # ---- P6 整改核验 (2026-12-01): 审计账本哈希链 ----
+        # T36 账本离线验链通过
+        audit_path = os.path.join(tmp, "audit.jsonl")
+        v = subprocess.run([sys.executable, GW, "--verify-audit", audit_path],
+                           env=dict(os.environ, ATH_DATA_DIR=tmp), capture_output=True, text=True)
+        vres = json.loads(v.stdout.strip())
+        check("T36 审计账本验链通过", v.returncode == 0 and vres.get("intact") is True
+              and vres.get("verified", 0) > 0, f"intact={vres.get('intact')} verified={vres.get('verified')}")
+        # T37 篡改历史记录可发现
+        lines = open(audit_path, encoding="utf-8").read().splitlines()
+        rec = json.loads(lines[2])
+        rec["event"] = "tampered"
+        lines[2] = json.dumps(rec, ensure_ascii=False)
+        tampered = audit_path + ".tampered"
+        open(tampered, "w", encoding="utf-8").write("\n".join(lines) + "\n")
+        v = subprocess.run([sys.executable, GW, "--verify-audit", tampered],
+                           env=dict(os.environ, ATH_DATA_DIR=tmp), capture_output=True, text=True)
+        vres = json.loads(v.stdout.strip())
+        os.remove(tampered)
+        check("T37 篡改记录验链发现", v.returncode != 0 and vres.get("intact") is False,
+              f"intact={vres.get('intact')} bad_line={vres.get('bad_line')}")
 
         # ---- P3 整改核验 (2026-12-01): 注册凭证通道 + 用户确认凭证通道 ----
         # T15 注册通道未配置时关闭 (fail-closed)
