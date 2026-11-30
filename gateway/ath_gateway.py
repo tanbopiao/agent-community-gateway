@@ -1,0 +1,323 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+ATH 智能体可信握手协议网关 · 云端中枢接入件 v0.1
+依据: github.com/ath-protocol/agent-trust-handshake-protocol (specification/0.1, schema/0.1)
+模式: 网关模式 (Agent -> ATH Gateway -> 后端服务), 纯标准库, 零第三方依赖
+说明: 首版签名采用 HMAC-SHA256 对称证明 (demo 参考实现同口径), Ed25519 非对称升级列入 ATH 2.0 对照项
+"""
+import json, hmac, hashlib, secrets, time, os, sys
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+DATA_DIR = os.path.join(BASE_DIR, "data")
+os.makedirs(DATA_DIR, exist_ok=True)
+KEYS_FILE = os.path.join(DATA_DIR, "keys.json")
+AGENTS_FILE = os.path.join(DATA_DIR, "agents.json")
+AUDIT_FILE = os.path.join(DATA_DIR, "audit.jsonl")
+
+GATEWAY_DID = os.environ.get("ATH_GATEWAY_DID", "did:ath:hub-local")
+GATEWAY_ID = os.environ.get("ATH_GATEWAY_ID", "ath-gateway.example.org")
+ATH_VERSION = "0.1"
+TOKEN_TTL = 3600
+HANDSHAKE_TTL = 300
+AUTH_TTL = 600
+SERVICE_POLICY = ["a2a:discover", "a2a:tasks:read", "a2a:tasks:write", "truth:report"]
+
+
+def load_json(path, default):
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return default
+
+
+def save_json(path, obj):
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(obj, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, path)
+
+
+def audit(event, **kw):
+    rec = {"ts": int(time.time()), "event": event}
+    rec.update(kw)
+    with open(AUDIT_FILE, "a", encoding="utf-8") as f:
+        f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+
+
+KEYS = load_json(KEYS_FILE, None)
+if not KEYS:
+    KEYS = {"server_secret": secrets.token_hex(32), "created_at": int(time.time())}
+    save_json(KEYS_FILE, KEYS)
+SERVER_SECRET = KEYS["server_secret"].encode()
+
+
+def sign(payload: str) -> str:
+    return hmac.new(SERVER_SECRET, payload.encode(), hashlib.sha256).hexdigest()
+
+
+def sign_msg(msg: dict) -> str:
+    return sign(json.dumps(msg, sort_keys=True, ensure_ascii=False))
+
+
+AGENTS = load_json(AGENTS_FILE, {})
+# agents: { client_id: {did, name, client_secret, scopes, created_at} }
+
+
+class State:
+    handshakes = {}   # hs_id -> {client_did, nonce_a, ts}
+    pending_auth = {} # request_id -> {client_did, user_id, requested, ts}
+    revoked = set()   # jti 吊销名单
+
+
+def b64url(data: bytes) -> str:
+    import base64
+    return base64.urlsafe_b64encode(data).decode().rstrip("=")
+
+
+def issue_token(agent_did, user_id, scopes):
+    payload = {
+        "agent_did": agent_did, "user_id": user_id, "scopes": scopes,
+        "iat": int(time.time()), "exp": int(time.time()) + TOKEN_TTL,
+        "jti": secrets.token_hex(8),
+    }
+    body = b64url(json.dumps(payload, sort_keys=True).encode())
+    return "ath_" + body + "." + sign(body)
+
+
+def verify_token(token):
+    if not token.startswith("ath_"):
+        return None, "malformed"
+    try:
+        body, sig = token[4:].rsplit(".", 1)
+    except ValueError:
+        return None, "malformed"
+    if not hmac.compare_digest(sign(body), sig):
+        return None, "bad_signature"
+    payload = json.loads(__import__("base64").urlsafe_b64decode(body + "=="))
+    if payload["jti"] in State.revoked:
+        return None, "revoked"
+    if payload["exp"] < time.time():
+        return None, "expired"
+    return payload, None
+
+
+def intersect(requested, user_consented, policy=SERVICE_POLICY):
+    return sorted(set(requested) & set(user_consented) & set(policy))
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "ATH-Gateway/0.1"
+
+    def log_message(self, fmt, *args):
+        pass  # 审计走账本, 不刷 stderr
+
+    def _send(self, code, obj):
+        body = json.dumps(obj, ensure_ascii=False).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _body(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        if n <= 0 or n > 65536:
+            return {}
+        return json.loads(self.rfile.read(n) or b"{}")
+
+    def _auth_bearer(self):
+        h = self.headers.get("Authorization", "")
+        return h[7:] if h.startswith("Bearer ") else None
+
+    # ---------- GET ----------
+    def do_GET(self):
+        if self.path == "/.well-known/ath.json":
+            audit("discovery", ip=self.client_address[0])
+            return self._send(200, {
+                "ath_version": ATH_VERSION,
+                "gateway_id": GATEWAY_ID,
+                "gateway_did": GATEWAY_DID,
+                "agent_registration_endpoint": os.environ.get("ATH_PUBLIC_BASE", "https://gateway.example.org") + "/ath/agents/register",
+                "supported_providers": [{
+                    "provider_id": "hub-local",
+                    "name": "A2A 联邦",
+                    "scopes_supported": SERVICE_POLICY,
+                }],
+                "capabilities": ["handshake-0.1", "scope-intersection", "token-revocation"],
+            })
+
+        if self.path.startswith("/ath/protected/"):
+            token = self._auth_bearer()
+            payload, err = verify_token(token) if token else (None, "missing")
+            if err:
+                audit("protected_denied", reason=err, path=self.path)
+                return self._send(401, {"error": "unauthorized", "detail": err})
+            audit("protected_access", agent=payload["agent_did"], path=self.path)
+            return self._send(200, {"ok": True, "agent_did": payload["agent_did"],
+                                    "scopes": payload["scopes"], "service": "hub-local"})
+
+        if self.path.startswith("/ath/agents/"):
+            # 注册状态查询: 要求凭证, 防枚举
+            token = self._auth_bearer()
+            payload, err = verify_token(token) if token else (None, "missing")
+            if err:
+                return self._send(401, {"error": "unauthorized", "detail": err})
+            cid = self.path.rsplit("/", 1)[-1]
+            agent = AGENTS.get(cid)
+            if not agent or agent["did"] != payload["agent_did"]:
+                return self._send(403, {"error": "forbidden"})
+            return self._send(200, {"client_id": cid, "did": agent["did"], "name": agent["name"],
+                                    "scopes": agent["scopes"], "status": "active"})
+
+        if self.path == "/health":
+            return self._send(200, {"ok": True, "service": "ath-gateway", "version": ATH_VERSION})
+
+        return self._send(404, {"error": "not_found"})
+
+    # ---------- POST ----------
+    def do_POST(self):
+        try:
+            req = self._body()
+        except Exception:
+            return self._send(400, {"error": "bad_json"})
+        now = int(time.time())
+
+        if self.path == "/ath/handshake/init":
+            # 步骤1-2: 校验请求, 返回握手响应
+            client_did = req.get("client_did", "")
+            nonce_a = req.get("nonce", "")
+            if not client_did.startswith("did:ath:") or not nonce_a:
+                audit("handshake_init_rejected", client_did=client_did)
+                return self._send(400, {"error": "invalid_request"})
+            hs_id = secrets.token_hex(8)
+            State.handshakes[hs_id] = {"client_did": client_did, "nonce_a": nonce_a, "ts": now}
+            nonce_b = secrets.token_hex(16)
+            State.handshakes[hs_id]["nonce_b"] = nonce_b
+            resp = {"type": "handshake_response", "hs_id": hs_id, "server_did": GATEWAY_DID,
+                    "version": ATH_VERSION, "capabilities": ["HMAC-SHA256"],
+                    "nonce": nonce_b, "signature": sign(nonce_a + "." + client_did),
+                    "timestamp": now}
+            audit("handshake_init", hs_id=hs_id, client_did=client_did)
+            return self._send(200, resp)
+
+        if self.path == "/ath/handshake/verify":
+            # 步骤3-4: 验证客户端身份证明 (客户端用其 client_secret 对 nonce B 签名)
+            hs = State.handshakes.get(req.get("hs_id", ""))
+            if not hs or now - hs["ts"] > HANDSHAKE_TTL:
+                return self._send(401, {"error": "handshake_expired"})
+            client = AGENTS.get(req.get("client_id", ""))
+            proof = req.get("proof", "")
+            if not client or not proof:
+                audit("identity_fail", hs_id=req.get("hs_id"))
+                return self._send(401, {"error": "unknown_agent"})
+            expect = hmac.new(client["client_secret"].encode(), hs["nonce_b"].encode(),
+                              hashlib.sha256).hexdigest()
+            if not hmac.compare_digest(expect, proof):
+                audit("identity_fail", hs_id=req.get("hs_id"), client_id=req.get("client_id"))
+                return self._send(401, {"error": "identity_verification_failed"})
+            if client["did"] != hs["client_did"]:
+                return self._send(401, {"error": "did_mismatch"})
+            hs["verified"] = True
+            audit("identity_ok", hs_id=req.get("hs_id"), client_did=client["did"])
+            return self._send(200, {"type": "identity_result", "success": True,
+                                    "metadata": {"scopes_supported": SERVICE_POLICY,
+                                                 "token_max_ttl": TOKEN_TTL,
+                                                 "require_user_confirmation": True},
+                                    "error": None, "timestamp": now})
+
+        if self.path == "/ath/auth/request":
+            # 步骤5-6: 受理权限请求, 生成待确认授权
+            hs = State.handshakes.get(req.get("hs_id", ""))
+            if not hs or not hs.get("verified") or now - hs["ts"] > HANDSHAKE_TTL:
+                return self._send(401, {"error": "handshake_required"})
+            client = AGENTS.get(req.get("client_id", ""))
+            requested = req.get("scopes", [])
+            user_id = req.get("user_id", "")
+            pre = req.get("pre_authorization", "")  # 步骤0 预授权凭证 (可选)
+            if not client or not requested or not user_id:
+                return self._send(400, {"error": "invalid_request"})
+            request_id = "req_" + secrets.token_hex(8)
+            State.pending_auth[request_id] = {
+                "client_did": client["did"], "user_id": user_id,
+                "requested": requested, "ts": now, "pre": pre,
+            }
+            audit("auth_request", request_id=request_id, client_did=client["did"],
+                  scopes=requested, pre_auth=bool(pre))
+            # 有预授权凭证且匹配 -> 视为用户已同意 (步骤7 由预授权覆盖)
+            if pre and hmac.compare_digest(pre, sign("preauth:" + client["did"] + ":" + user_id)):
+                State.pending_auth[request_id]["user_consented"] = requested
+                audit("preauth_accepted", request_id=request_id)
+            return self._send(200, {"type": "authorization_confirmation_request",
+                                    "request_id": request_id, "client_did": client["did"],
+                                    "client_info": {"name": client["name"]},
+                                    "requested_scopes": requested,
+                                    "expires_at": now + AUTH_TTL, "timestamp": now})
+
+        if self.path == "/ath/auth/confirm":
+            # 步骤7-8: 用户确认, 三方权限交集
+            pa = State.pending_auth.get(req.get("request_id", ""))
+            if not pa or now - pa["ts"] > AUTH_TTL:
+                return self._send(401, {"error": "request_expired"})
+            approved = req.get("approved", False)
+            user_consented = req.get("scopes", pa["requested"]) if approved else []
+            pa["user_consented"] = user_consented
+            final = intersect(pa["requested"], user_consented) if approved else []
+            audit("auth_confirm", request_id=req.get("request_id"), approved=approved,
+                  final_scopes=final)
+            return self._send(200, {"type": "permission_approval", "request_id": req["request_id"],
+                                    "approved": bool(final), "granted_scopes": final,
+                                    "scope_intersection": {
+                                        "agent_requested": pa["requested"],
+                                        "user_consented": user_consented,
+                                        "service_policy": SERVICE_POLICY,
+                                        "final": final},
+                                    "timestamp": now})
+
+        if self.path == "/ath/token":
+            # 步骤9: 颁发访问令牌
+            pa = State.pending_auth.get(req.get("request_id", ""))
+            if not pa or now - pa["ts"] > AUTH_TTL or not pa.get("user_consented"):
+                return self._send(401, {"error": "authorization_required"})
+            final = intersect(pa["requested"], pa["user_consented"])
+            if not final:
+                return self._send(403, {"error": "empty_scope_intersection"})
+            token = issue_token(pa["client_did"], pa["user_id"], final)
+            audit("token_issued", request_id=req["request_id"], agent=pa["client_did"],
+                  scopes=final)
+            State.pending_auth.pop(req["request_id"], None)
+            return self._send(200, {"type": "token_response", "access_token": token,
+                                    "token_type": "ATH", "expires_in": TOKEN_TTL,
+                                    "scope": " ".join(final)})
+
+        if self.path == "/ath/token/revoke":
+            token = self._auth_bearer()
+            payload, err = verify_token(token) if token else (None, "missing")
+            if err:
+                return self._send(401, {"error": "unauthorized", "detail": err})
+            State.revoked.add(payload["jti"])
+            audit("token_revoked", jti=payload["jti"], agent=payload["agent_did"])
+            return self._send(200, {"ok": True})
+
+        return self._send(404, {"error": "not_found"})
+
+
+def seed_default_agent():
+    if AGENTS:
+        return
+    cid = "agent-demo-" + secrets.token_hex(4)
+    AGENTS[cid] = {"did": "did:ath:agent-" + cid[-8:], "name": "示例接入方",
+                   "client_secret": secrets.token_hex(32),
+                   "scopes": SERVICE_POLICY, "created_at": int(time.time())}
+    save_json(AGENTS_FILE, AGENTS)
+    audit("agent_seeded", client_id=cid)
+
+
+if __name__ == "__main__":
+    port = int(sys.argv[1]) if len(sys.argv) > 1 else 9130
+    seed_default_agent()
+    audit("gateway_start", port=port)
+    print(f"ATH Gateway v{ATH_VERSION} listening on :{port}  did={GATEWAY_DID}", flush=True)
+    ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()

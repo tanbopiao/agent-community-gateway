@@ -14,6 +14,16 @@
 | [docs/安全设计说明.md](docs/安全设计说明.md) | fail-closed、三方权限交集、哈希链账本可复算等安全设计与已知限制 |
 | [docs/演示脚本与评估对象说明.md](docs/演示脚本与评估对象说明.md) | 七个演示场景、评估对象边界、统一表述口径 |
 
+## 代码目录
+
+| 文件 | 说明 |
+| --- | --- |
+| [gateway/ath_gateway.py](gateway/ath_gateway.py) | ATH 可信握手网关：发现文档、九步握手、三方权限交集、令牌颁发与吊销、审计账本。纯标准库，`python3 gateway/ath_gateway.py [端口]` 即起 |
+| [gateway/l3_gateway.py](gateway/l3_gateway.py) | L3 靶场预约网关：受邀节点预约、攻防重放调度、判分汇总、得分单本人可取。依赖节点注册表（[examples/external_nodes.sample.json](examples/external_nodes.sample.json) 为示例格式） |
+| [tools/stress_operator.py](tools/stress_operator.py) | 压测算子：selftest 判定线 → L1 吞吐基线 → L2 并发压测，配套 [constraint-runtime](https://github.com/tanbopiao/constraint-runtime) 使用（`--src` 指向其检出目录的 `src/`） |
+
+部署形态为网关模式：网关本机回环监听，经反向代理对外，后端服务零改动。配置经环境变量注入（`ATH_GATEWAY_DID`、`ATH_GATEWAY_ID`、`ATH_PUBLIC_BASE`、`L3_REGISTRY`、`L3_GATE_URL`、`L3_PORT` 等），默认值为通用占位。
+
 ## 核心设计一览
 
 - **身份分发**：`did:ath:agent-*` 身份发放、九步可信握手（挑战-应答、nonce 单次有效防重放）、三方权限交集（Agent 请求 ∩ 用户同意 ∩ 服务策略）、HMAC 令牌（TTL 3600s、三元组绑定）、可吊销。

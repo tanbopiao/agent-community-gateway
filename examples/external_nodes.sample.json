@@ -1,0 +1,9 @@
+{
+  "nodes": {
+    "node-demo-001": {
+      "name": "示例联邦节点",
+      "status": "active",
+      "endpoint": "https://node-demo.example.org/a2a"
+    }
+  }
+}
