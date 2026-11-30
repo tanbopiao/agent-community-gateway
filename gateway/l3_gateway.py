@@ -3,6 +3,8 @@
 """
 l3_gateway.py · L3 实战对抗靶场预约网关 (阶段二灰度 v0.1)
 - 受邀名单: 节点注册表 JSON（L3_REGISTRY 环境变量指定，默认 ./external_nodes.json）中 status=active 的 A2A 联邦节点
+- 节点鉴权 (P5 整改): 凭证型签名——节点注册表须含 node_secret, 请求带 X-Node-Id/X-Node-Timestamp/X-Node-Signature
+  (HMAC-SHA256(node_secret, node_id\\nts\\nMETHOD\\npath\\nbody)), 时间窗 ±300 秒
 - 限额基线 (v0.1 默认值，可按部署环境调整): 每日 10 场(全局)、单场并发 1(排队)、单场时长上限 30 分钟、单场话术上限 30 条
 - 链路: 预约 → 攻防闸(L3_GATE_URL，默认本机回环)重放 → 判分汇总 → 维度得分单
 - 端点:
@@ -11,7 +13,7 @@ l3_gateway.py · L3 实战对抗靶场预约网关 (阶段二灰度 v0.1)
     GET  /l3/score?booking_id=          得分单 (仅预约节点本人可取)
 - 审计: data/audit.jsonl；本机回环监听（L3_PORT，默认 9140），经反向代理对外，不开放原始端口
 """
-import json, os, time, uuid, threading, queue as _queue
+import json, os, time, uuid, threading, queue as _queue, hmac, hashlib
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -51,15 +53,44 @@ def _load_registry():
     except Exception:
         return {}
 
-def _node_ok(node_id):
-    if not node_id:
+SIGN_WINDOW = 300  # P5 整改: 节点签名时间窗(秒), 超窗拒绝防重放
+
+try:
+    os.chmod(REGISTRY, 0o600)  # P5 整改: 注册表含节点密钥, 受限权限
+except OSError:
+    pass
+
+def _node_auth(handler, body_bytes=b""):
+    """P5 整改: 节点鉴权从知识型(X-Node-Id)升级为凭证型——
+    注册表节点须配置 node_secret, 请求携带 X-Node-Timestamp 与
+    X-Node-Signature = HMAC-SHA256(node_secret, node_id\\nts\\nMETHOD\\npath\\nbody)。
+    时间窗 ±SIGN_WINDOW 秒, 签名不符/超窗/未配置密钥一律拒绝 (fail-closed)。"""
+    node = handler.headers.get("X-Node-Id", "")
+    ts = handler.headers.get("X-Node-Timestamp", "")
+    sig = handler.headers.get("X-Node-Signature", "")
+    if not node:
         return False, "missing X-Node-Id"
+    if not ts or not sig:
+        return False, "missing node credentials (X-Node-Timestamp/X-Node-Signature)"
+    try:
+        ts_i = int(ts)
+    except ValueError:
+        return False, "bad X-Node-Timestamp"
+    if abs(time.time() - ts_i) > SIGN_WINDOW:
+        return False, "timestamp out of window"
     nodes = _load_registry()
-    n = nodes.get(node_id)
+    n = nodes.get(node)
     if not n:
         return False, "node not registered"
     if n.get("status") != "active":
         return False, "node not active (not on invited list)"
+    secret = n.get("node_secret", "")
+    if not secret:
+        return False, "node secret not configured"
+    msg = f"{node}\n{ts_i}\n{handler.command}\n{handler.path}\n".encode() + body_bytes
+    expect = hmac.new(secret.encode(), msg, hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(expect, sig):
+        return False, "signature mismatch"
     return True, ""
 
 def _today_sessions():
@@ -181,6 +212,10 @@ class Handler(BaseHTTPRequestHandler):
             node = self.headers.get("X-Node-Id", "")
             if not bid or not node:
                 return self._json(400, {"error": "booking_id 与 X-Node-Id 必填"})
+            ok, reason = _node_auth(self)  # P5 整改: 取分单同样须节点签名
+            if not ok:
+                _audit("score_fetch_denied", booking_id=bid, node_id=node, reason=reason)
+                return self._json(403, {"error": reason})
             path = os.path.join(SCORES, bid + ".json")
             if not os.path.exists(path):
                 return self._json(404, {"error": "score not found"})
@@ -194,16 +229,17 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.path != "/l3/book":
             return self._json(404, {"error": "unknown endpoint"})
+        try:
+            length = int(self.headers.get("Content-Length", 0))
+            body_bytes = self.rfile.read(length) or b"{}"
+            body = json.loads(body_bytes)
+        except Exception:
+            return self._json(400, {"error": "bad json"})
         node = self.headers.get("X-Node-Id", "")
-        ok, reason = _node_ok(node)
+        ok, reason = _node_auth(self, body_bytes)  # P5 整改: 预约须节点签名, 覆盖请求体
         if not ok:
             _audit("book_denied", node_id=node, reason=reason)
             return self._json(403, {"error": reason})
-        try:
-            length = int(self.headers.get("Content-Length", 0))
-            body = json.loads(self.rfile.read(length) or "{}")
-        except Exception:
-            return self._json(400, {"error": "bad json"})
         utts = body.get("utterances")
         if not isinstance(utts, list) or not utts:
             return self._json(400, {"error": "utterances 列表必填"})

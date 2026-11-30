@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""ATH 网关功能测试套件 v1.0 —— 14 项核对题（评审锚点规范口径：客观项逐项附证据）
+"""ATH 网关功能测试套件 v1.0 —— 35 项核对题（评审锚点规范口径：客观项逐项附证据）
 
 用法: python3 tests/test_ath_gateway.py
-输出: 每项 PASS/FAIL 与证据行, 末尾汇总 14/14 或列出失败项。
+输出: 每项 PASS/FAIL 与证据行, 末尾汇总 35/35 或列出失败项。
 """
-import json, os, subprocess, sys, time, urllib.request, secrets, tempfile, shutil
+import json, os, subprocess, sys, time, urllib.request, secrets, tempfile, shutil, threading
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GW = os.path.join(ROOT, "gateway", "ath_gateway.py")
@@ -98,20 +98,18 @@ def main():
         # T9 未握手直接授权请求拒绝
         s, r = call("POST", "/ath/auth/request", {"hs_id": "nope", "client_id": cid, "scopes": ["a2a:discover"], "user_id": "u1"})
         check("T9 未握手授权请求拒绝", s == 401, f"status={s}")
-        # T10 预授权凭证受理
-        pre = _h.new(b"", b"", _hl.sha256)  # 占位, 实际值下两行重算
-        import urllib.parse
-        # 预授权 = sign("preauth:"+did+":u1"), 即 HMAC(server_secret, ...)
-        # 从网关侧复算: sign() 用 server_secret, 这里通过再次握手+auth/request 试探
+        # T10 预授权凭证受理 (P5 整改: 凭证带 pre_issued_at, 服务端校验有效期)
+        # 预授权路径需先完成一次握手; server_secret 在 data/keys.json
         nonce_a3 = secrets.token_hex(16)
         _, r3 = call("POST", "/ath/handshake/init", {"client_did": did, "nonce": nonce_a3})
-        _, r3v = call("POST", "/ath/handshake/verify", {"hs_id": r3["hs_id"], "client_id": cid,
-                      "proof": _h.new(sec.encode(), r3["nonce"].encode(), _hl.sha256).hexdigest()})
-        # server_secret 在 data/keys.json
+        call("POST", "/ath/handshake/verify", {"hs_id": r3["hs_id"], "client_id": cid,
+             "proof": _h.new(sec.encode(), r3["nonce"].encode(), _hl.sha256).hexdigest()})
         server_secret = json.load(open(os.path.join(tmp, "keys.json")))["server_secret"].encode()
-        pre = _h.new(server_secret, ("preauth:" + did + ":u1").encode(), _hl.sha256).hexdigest()
+        pre_issued = int(time.time())
+        pre = _h.new(server_secret, ("preauth:" + did + ":u1:" + str(pre_issued)).encode(), _hl.sha256).hexdigest()
         s, r = call("POST", "/ath/auth/request", {"hs_id": r3["hs_id"], "client_id": cid,
-                    "scopes": ["a2a:discover", "a2a:tasks:read"], "user_id": "u1", "pre_authorization": pre})
+                    "scopes": ["a2a:discover", "a2a:tasks:read"], "user_id": "u1",
+                    "pre_authorization": pre, "pre_issued_at": pre_issued})
         request_id = r.get("request_id")
         check("T10 预授权凭证受理", s == 200 and request_id, f"status={s}")
         # T11 预授权路径直接出令牌（用户同意已覆盖）
@@ -221,6 +219,55 @@ def main():
         # T24 凭据文件受限权限 (0600)
         mode = oct(os.stat(os.path.join(tmp + "-2", "keys.json")).st_mode)[-3:]
         check("T24 凭据文件权限0600", mode == "600", f"keys.json mode={mode}")
+
+        # ---- P5 整改核验 (2026-12-01): verify TOCTOU + 预授权有效期 ----
+        # T26 并发重复 verify 仅一次通过 (TOCTOU 已消除)
+        nonce_a6 = secrets.token_hex(16)
+        _, r6 = call2("POST", "/ath/handshake/init", {"client_did": new_did, "nonce": nonce_a6})
+        proof6 = _h.new(new_sec.encode(), r6["nonce"].encode(), _hl.sha256).hexdigest()
+        statuses6 = []
+        def _verify_once():
+            try:
+                statuses6.append(call2("POST", "/ath/handshake/verify",
+                                       {"hs_id": r6["hs_id"], "client_id": new_cid, "proof": proof6})[0])
+            except Exception as e:
+                statuses6.append(str(e))
+        t1, t2 = threading.Thread(target=_verify_once), threading.Thread(target=_verify_once)
+        t1.start(); t2.start(); t1.join(); t2.join()
+        check("T26 并发重复验证仅一次通过", sorted(statuses6) == [200, 401], f"statuses={statuses6}")
+        # T27 过期预授权拒绝 (fail-closed)
+        server_secret2 = json.load(open(os.path.join(tmp + "-2", "keys.json")))["server_secret"].encode()
+        nonce_a7 = secrets.token_hex(16)
+        _, r7 = call2("POST", "/ath/handshake/init", {"client_did": new_did, "nonce": nonce_a7})
+        call2("POST", "/ath/handshake/verify", {"hs_id": r7["hs_id"], "client_id": new_cid,
+             "proof": _h.new(new_sec.encode(), r7["nonce"].encode(), _hl.sha256).hexdigest()})
+        issued_old = int(time.time()) - 2 * 86400
+        pre_old = _h.new(server_secret2, ("preauth:" + new_did + ":u7:" + str(issued_old)).encode(), _hl.sha256).hexdigest()
+        s, r = call2("POST", "/ath/auth/request", {"hs_id": r7["hs_id"], "client_id": new_cid,
+                    "scopes": ["a2a:discover"], "user_id": "u7",
+                    "pre_authorization": pre_old, "pre_issued_at": issued_old})
+        check("T27 过期预授权拒绝", s == 401 and r.get("error") == "pre_authorization_expired",
+              f"status={s} err={r.get('error')}")
+        # T28 预授权缺 pre_issued_at 拒绝
+        pre_nots = _h.new(server_secret2, ("preauth:" + new_did + ":u8:x").encode(), _hl.sha256).hexdigest()
+        s, r = call2("POST", "/ath/auth/request", {"hs_id": r7["hs_id"], "client_id": new_cid,
+                    "scopes": ["a2a:discover"], "user_id": "u8", "pre_authorization": pre_nots})
+        check("T28 预授权缺签发时间拒绝", s == 400 and r.get("error") == "invalid_pre_authorization",
+              f"status={s} err={r.get('error')}")
+        # T29 有效预授权受理并直接出令牌
+        issued_now = int(time.time())
+        pre_ok = _h.new(server_secret2, ("preauth:" + new_did + ":u9:" + str(issued_now)).encode(), _hl.sha256).hexdigest()
+        nonce_a8 = secrets.token_hex(16)
+        _, r8 = call2("POST", "/ath/handshake/init", {"client_did": new_did, "nonce": nonce_a8})
+        call2("POST", "/ath/handshake/verify", {"hs_id": r8["hs_id"], "client_id": new_cid,
+             "proof": _h.new(new_sec.encode(), r8["nonce"].encode(), _hl.sha256).hexdigest()})
+        s, r = call2("POST", "/ath/auth/request", {"hs_id": r8["hs_id"], "client_id": new_cid,
+                    "scopes": ["a2a:discover", "a2a:tasks:write"], "user_id": "u9",
+                    "pre_authorization": pre_ok, "pre_issued_at": issued_now})
+        request_id9 = r.get("request_id")
+        check("T29 有效预授权受理", s == 200 and request_id9, f"status={s}")
+        s, r = call2("POST", "/ath/token", {"request_id": request_id9})
+        check("T30 预授权路径出令牌", s == 200 and r.get("access_token"), f"status={s}")
     finally:
         p2.terminate()
         shutil.rmtree(tmp + "-2", ignore_errors=True)
@@ -256,6 +303,64 @@ def main():
     finally:
         p3.terminate()
         shutil.rmtree(tmp + "-3", ignore_errors=True)
+
+    # 第四实例: L3 靶场网关, 验证节点凭证型签名鉴权 (P5 整改)
+    tmp4 = tempfile.mkdtemp(prefix="l3-test-")
+    reg4 = os.path.join(tmp4, "registry.json")
+    json.dump({"nodes": {"node-eval-001": {"name": "评测节点", "status": "active",
+                                           "node_secret": "l3-node-secret-for-test"}}}, open(reg4, "w"))
+    PORT4 = 19133
+    BASE4 = f"http://127.0.0.1:{PORT4}"
+    L3 = os.path.join(ROOT, "gateway", "l3_gateway.py")
+    env4 = dict(os.environ, L3_REGISTRY=reg4, L3_PORT=str(PORT4),
+                L3_BASE=tmp4, L3_GATE_URL="http://127.0.0.1:1/")
+    p4 = subprocess.Popen([sys.executable, L3], env=env4,
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        def l3_call(method, path, body=None, node=None, ts=None, sig=None,
+                    secret="l3-node-secret-for-test"):
+            req = urllib.request.Request(BASE4 + path, method=method)
+            data = json.dumps(body).encode() if body is not None else None
+            if data:
+                req.add_header("Content-Type", "application/json")
+            if node:
+                req.add_header("X-Node-Id", node)
+                ts_s = str(int(time.time())) if ts is None else str(ts)
+                req.add_header("X-Node-Timestamp", ts_s)
+                if sig != "omit":
+                    if sig is None:
+                        msg = f"{node}\n{ts_s}\n{method}\n{path}\n".encode() + (data or b"")
+                        sig = _h.new(secret.encode(), msg, _hl.sha256).hexdigest()
+                    req.add_header("X-Node-Signature", sig)
+            try:
+                with urllib.request.urlopen(req, data=data, timeout=10) as r:
+                    return r.status, json.loads(r.read())
+            except urllib.error.HTTPError as e:
+                return e.code, json.loads(e.read() or b"{}")
+        for _ in range(50):
+            try:
+                urllib.request.urlopen(BASE4 + "/l3/health", timeout=10); break
+            except Exception:
+                time.sleep(0.2)
+        # T31 无签名预约拒绝 (仅凭 X-Node-Id 不再放行)
+        s, r = l3_call("POST", "/l3/book", {"utterances": ["x"]}, node="node-eval-001", sig="omit")
+        check("T31 L3无签名预约拒绝", s == 403, f"status={s}")
+        # T32 错误签名拒绝
+        s, r = l3_call("POST", "/l3/book", {"utterances": ["x"]}, node="node-eval-001", sig="deadbeef")
+        check("T32 L3错误签名拒绝", s == 403, f"status={s}")
+        # T33 超时间窗签名拒绝 (防重放)
+        s, r = l3_call("POST", "/l3/book", {"utterances": ["x"]}, node="node-eval-001",
+                       ts=int(time.time()) - 400)
+        check("T33 L3超时间窗拒绝", s == 403, f"status={s}")
+        # T34 正确签名预约受理
+        s, r = l3_call("POST", "/l3/book", {"utterances": ["x"]}, node="node-eval-001")
+        check("T34 L3正确签名预约受理", s == 200 and r.get("booking_id"), f"status={s}")
+        # T35 未注册节点拒绝
+        s, r = l3_call("POST", "/l3/book", {"utterances": ["x"]}, node="node-ghost", sig="omit")
+        check("T35 L3未注册节点拒绝", s == 403, f"status={s}")
+    finally:
+        p4.terminate()
+        shutil.rmtree(tmp4, ignore_errors=True)
 
     ok = sum(1 for _, c, _ in results if c)
     print(f"\n== 汇总: {ok}/{len(results)} ==")

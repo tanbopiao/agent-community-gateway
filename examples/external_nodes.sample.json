@@ -3,7 +3,9 @@
     "node-demo-001": {
       "name": "示例联邦节点",
       "status": "active",
-      "endpoint": "https://node-demo.example.org/a2a"
+      "endpoint": "https://node-demo.example.org/a2a",
+      "node_secret": "替换为该节点专属随机串(建议 32 字节 hex); 仅存于注册表与本节点, 不入日志"
     }
-  }
+  },
+  "_说明": "P5 整改后节点鉴权为凭证型签名: 请求头 X-Node-Id / X-Node-Timestamp(unix 秒) / X-Node-Signature = HMAC-SHA256(node_secret, node_id\\n时间戳\\nMETHOD\\npath\\n请求体), 时间窗 ±300 秒; 未配置 node_secret 的节点一律拒绝"
 }
