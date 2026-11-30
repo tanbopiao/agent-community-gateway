@@ -24,6 +24,10 @@ HANDSHAKE_TTL = 300
 AUTH_TTL = 600
 SERVICE_POLICY = ["a2a:discover", "a2a:tasks:read", "a2a:tasks:write", "truth:report"]
 
+# P3 整改(2026-12-01): 注册与用户确认均需独立凭证通道, 未配置即关闭 (fail-closed)
+USER_CONFIRM_SECRET = os.environ.get("ATH_USER_CONFIRM_SECRET", "").encode()
+REGISTRATION_SECRET = os.environ.get("ATH_REGISTRATION_SECRET", "").encode()
+
 
 def load_json(path, default):
     try:
@@ -307,11 +311,54 @@ class Handler(BaseHTTPRequestHandler):
                                     "requested_scopes": requested,
                                     "expires_at": now + AUTH_TTL, "timestamp": now})
 
+        if self.path == "/ath/agents/register":
+            # P3 整改: 身份注册落地。需注册凭证, 未配置注册通道即关闭 (fail-closed)
+            if not REGISTRATION_SECRET:
+                audit("registration_closed", ip=self.client_address[0])
+                return self._send(503, {"error": "registration_closed",
+                                        "detail": "registration channel not configured"})
+            name = str(req.get("name", ""))[:64]
+            proof = req.get("registration_proof", "")
+            if not name:
+                return self._send(400, {"error": "invalid_request", "detail": "name required"})
+            expect = hmac.new(REGISTRATION_SECRET, ("register:" + name).encode(),
+                              hashlib.sha256).hexdigest()
+            if not hmac.compare_digest(expect, proof):
+                audit("registration_proof_invalid", name=name)
+                return self._send(403, {"error": "registration_proof_required"})
+            requested = req.get("scopes") or SERVICE_POLICY
+            scopes = intersect(requested, SERVICE_POLICY, SERVICE_POLICY)
+            if not scopes:
+                return self._send(400, {"error": "empty_scope_intersection"})
+            cid = "agent-" + secrets.token_hex(4)
+            did = "did:ath:agent-" + cid[-8:]
+            client_secret = secrets.token_hex(32)
+            with STATE_LOCK:
+                AGENTS[cid] = {"did": did, "name": name, "client_secret": client_secret,
+                               "scopes": scopes, "created_at": now}
+            save_json(AGENTS_FILE, AGENTS)
+            audit("agent_registered", client_id=cid, did=did, scopes=scopes)
+            return self._send(200, {"type": "registration_result", "client_id": cid,
+                                    "did": did, "client_secret": client_secret,
+                                    "scopes": scopes,
+                                    "note": "client_secret 仅本次返回, 请妥善保存",
+                                    "timestamp": now})
+
         if self.path == "/ath/auth/confirm":
-            # 步骤7-8: 用户确认, 三方权限交集
+            # 步骤7-8: 用户确认(需确认凭证, P3 整改), 三方权限交集
             pa = State.pending_auth.get(req.get("request_id", ""))
             if not pa or now - pa["ts"] > AUTH_TTL:
                 return self._send(401, {"error": "request_expired"})
+            if not USER_CONFIRM_SECRET:
+                audit("confirm_channel_closed", request_id=req.get("request_id"))
+                return self._send(503, {"error": "confirmation_channel_not_configured"})
+            proof = req.get("confirmation_proof", "")
+            expect = hmac.new(USER_CONFIRM_SECRET,
+                              ("confirm:" + req.get("request_id", "") + ":" + pa["user_id"]).encode(),
+                              hashlib.sha256).hexdigest()
+            if not hmac.compare_digest(expect, proof):
+                audit("confirm_proof_invalid", request_id=req.get("request_id"))
+                return self._send(403, {"error": "confirm_proof_required"})
             approved = req.get("approved", False)
             user_consented = req.get("scopes", pa["requested"]) if approved else []
             pa["user_consented"] = user_consented
