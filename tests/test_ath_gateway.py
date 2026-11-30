@@ -128,9 +128,90 @@ def main():
         # T14 无令牌访问拒绝
         s, r = call("GET", "/ath/protected/resource")
         check("T14 无令牌访问拒绝", s == 401, f"status={s}")
+
+        # ---- P3 整改核验 (2026-12-01): 注册凭证通道 + 用户确认凭证通道 ----
+        # T15 注册通道未配置时关闭 (fail-closed)
+        s, r = call("POST", "/ath/agents/register", {"name": "probe"})
+        check("T15 注册通道未配置即关闭", s == 503 and r.get("error") == "registration_closed",
+              f"status={s} err={r.get('error')}")
+        # T16 确认通道未配置时关闭 (fail-closed, 原绕过路径封死)
+        nonce_a4 = secrets.token_hex(16)
+        _, r4 = call("POST", "/ath/handshake/init", {"client_did": did, "nonce": nonce_a4})
+        call("POST", "/ath/handshake/verify", {"hs_id": r4["hs_id"], "client_id": cid,
+             "proof": _h.new(sec.encode(), r4["nonce"].encode(), _hl.sha256).hexdigest()})
+        _, r4a = call("POST", "/ath/auth/request", {"hs_id": r4["hs_id"], "client_id": cid,
+                      "scopes": ["a2a:discover"], "user_id": "u2"})
+        s, r = call("POST", "/ath/auth/confirm", {"request_id": r4a.get("request_id"), "approved": True})
+        check("T16 确认通道未配置即关闭", s == 503 and r.get("error") == "confirmation_channel_not_configured",
+              f"status={s} err={r.get('error')}")
     finally:
         p.terminate()
         shutil.rmtree(tmp, ignore_errors=True)
+
+    # 第二实例: 配置注册与确认凭证通道
+    PORT2 = 19131
+    BASE2 = f"http://127.0.0.1:{PORT2}"
+    env2 = dict(os.environ, ATH_DATA_DIR=tmp + "-2",
+                ATH_REGISTRATION_SECRET="reg-secret-for-test",
+                ATH_USER_CONFIRM_SECRET="confirm-secret-for-test")
+    p2 = subprocess.Popen([sys.executable, GW, str(PORT2)], env=env2,
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        def call2(method, path, body=None, token=None):
+            req = urllib.request.Request(BASE2 + path, method=method)
+            if token:
+                req.add_header("Authorization", "Bearer " + token)
+            data = json.dumps(body).encode() if body is not None else None
+            if data:
+                req.add_header("Content-Type", "application/json")
+            try:
+                with urllib.request.urlopen(req, data=data, timeout=10) as r:
+                    return r.status, json.loads(r.read())
+            except urllib.error.HTTPError as e:
+                return e.code, json.loads(e.read() or b"{}")
+        for _ in range(50):
+            try:
+                call2("GET", "/health"); break
+            except Exception:
+                time.sleep(0.2)
+
+        # T17 注册凭证错误拒绝
+        s, r = call2("POST", "/ath/agents/register", {"name": "eval-agent", "registration_proof": "bad"})
+        check("T17 注册凭证错误拒绝", s == 403 and r.get("error") == "registration_proof_required",
+              f"status={s} err={r.get('error')}")
+        # T18 注册凭证正确, 发放 DID 与凭证 (client_secret 仅本次返回)
+        reg_proof = _h.new(b"reg-secret-for-test", b"register:eval-agent", _hl.sha256).hexdigest()
+        s, r = call2("POST", "/ath/agents/register", {"name": "eval-agent", "registration_proof": reg_proof,
+                    "scopes": ["a2a:discover", "a2a:tasks:write"]})
+        new_cid, new_sec, new_did = r.get("client_id"), r.get("client_secret"), r.get("did")
+        check("T18 注册成功发放身份", s == 200 and new_cid and new_sec and
+              (new_did or "").startswith("did:ath:agent-") and r.get("scopes") == ["a2a:discover", "a2a:tasks:write"],
+              f"status={s} did={new_did}")
+        # T19 新接入方握手后, 无确认凭证的 confirm 被拒 (原绕过路径封死)
+        nonce_a5 = secrets.token_hex(16)
+        _, r5 = call2("POST", "/ath/handshake/init", {"client_did": new_did, "nonce": nonce_a5})
+        call2("POST", "/ath/handshake/verify", {"hs_id": r5["hs_id"], "client_id": new_cid,
+              "proof": _h.new(new_sec.encode(), r5["nonce"].encode(), _hl.sha256).hexdigest()})
+        _, r5a = call2("POST", "/ath/auth/request", {"hs_id": r5["hs_id"], "client_id": new_cid,
+                      "scopes": ["a2a:discover", "a2a:tasks:write"], "user_id": "u9"})
+        s, r = call2("POST", "/ath/auth/confirm", {"request_id": r5a.get("request_id"), "approved": True})
+        check("T19 无确认凭证confirm被拒", s == 403 and r.get("error") == "confirm_proof_required",
+              f"status={s} err={r.get('error')}")
+        # T20 用户侧确认凭证正确, 三方交集生效
+        cproof = _h.new(b"confirm-secret-for-test",
+                        ("confirm:" + r5a["request_id"] + ":u9").encode(), _hl.sha256).hexdigest()
+        s, r = call2("POST", "/ath/auth/confirm", {"request_id": r5a["request_id"], "approved": True,
+                    "confirmation_proof": cproof})
+        check("T20 确认凭证通过三方交集", s == 200 and r.get("granted_scopes") == ["a2a:discover", "a2a:tasks:write"],
+              f"status={s} granted={r.get('granted_scopes')}")
+        # T21 确认后令牌可访问受保护端点
+        _, r = call2("POST", "/ath/token", {"request_id": r5a["request_id"]})
+        token2 = r.get("access_token")
+        s, r = call2("GET", "/ath/protected/resource", token=token2)
+        check("T21 确认后令牌访问通过", s == 200 and r.get("ok") is True, f"status={s}")
+    finally:
+        p2.terminate()
+        shutil.rmtree(tmp + "-2", ignore_errors=True)
 
     ok = sum(1 for _, c, _ in results if c)
     print(f"\n== 汇总: {ok}/{len(results)} ==")
