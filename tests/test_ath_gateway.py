@@ -209,9 +209,53 @@ def main():
         token2 = r.get("access_token")
         s, r = call2("GET", "/ath/protected/resource", token=token2)
         check("T21 确认后令牌访问通过", s == 200 and r.get("ok") is True, f"status={s}")
+
+        # ---- P4 整改核验 (2026-12-01): scope 强制 + 凭据文件权限 ----
+        # T22 令牌未授予的 scope 访问被拒 (403, 不达后端)
+        s, r = call2("GET", "/ath/protected/a2a:tasks:read", token=token2)
+        check("T22 越权scope访问被拒", s == 403 and r.get("detail") == "scope_not_granted",
+              f"status={s} detail={r.get('detail')}")
+        # T23 令牌已授予的 scope 访问通过
+        s, r = call2("GET", "/ath/protected/a2a:tasks:write", token=token2)
+        check("T23 已授scope访问通过", s == 200 and r.get("ok") is True, f"status={s}")
+        # T24 凭据文件受限权限 (0600)
+        mode = oct(os.stat(os.path.join(tmp + "-2", "keys.json")).st_mode)[-3:]
+        check("T24 凭据文件权限0600", mode == "600", f"keys.json mode={mode}")
     finally:
         p2.terminate()
         shutil.rmtree(tmp + "-2", ignore_errors=True)
+
+    # 第三实例: 信任代理 + 低限流阈值, 验证限流按 X-Forwarded-For 分桶
+    PORT3 = 19132
+    BASE3 = f"http://127.0.0.1:{PORT3}"
+    env3 = dict(os.environ, ATH_DATA_DIR=tmp + "-3",
+                ATH_TRUST_PROXY="1", ATH_RATE_LIMIT="2")
+    p3 = subprocess.Popen([sys.executable, GW, str(PORT3)], env=env3,
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        def call3(path, xff=None):
+            req = urllib.request.Request(BASE3 + path, method="POST", data=b"{}")
+            req.add_header("Content-Type", "application/json")
+            if xff:
+                req.add_header("X-Forwarded-For", xff)
+            try:
+                with urllib.request.urlopen(req, timeout=10) as r:
+                    return r.status
+            except urllib.error.HTTPError as e:
+                return e.code
+        for _ in range(50):
+            try:
+                urllib.request.urlopen(BASE3 + "/health", timeout=10); break
+            except Exception:
+                time.sleep(0.2)
+        # T25 限流按 XFF 分桶: 同一来源第 3 次触发 429, 换来源不受影响
+        s1, s2, s3 = call3("/ath/handshake/init", "203.0.113.7"), call3("/ath/handshake/init", "203.0.113.7"), call3("/ath/handshake/init", "203.0.113.7")
+        s_other = call3("/ath/handshake/init", "198.51.100.9")
+        check("T25 限流按真实来源分桶", s3 == 429 and s_other != 429,
+              f"same-ip 3rd={s3}, other-ip={s_other}")
+    finally:
+        p3.terminate()
+        shutil.rmtree(tmp + "-3", ignore_errors=True)
 
     ok = sum(1 for _, c, _ in results if c)
     print(f"\n== 汇总: {ok}/{len(results)} ==")

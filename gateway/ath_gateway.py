@@ -28,6 +28,18 @@ SERVICE_POLICY = ["a2a:discover", "a2a:tasks:read", "a2a:tasks:write", "truth:re
 USER_CONFIRM_SECRET = os.environ.get("ATH_USER_CONFIRM_SECRET", "").encode()
 REGISTRATION_SECRET = os.environ.get("ATH_REGISTRATION_SECRET", "").encode()
 
+# P4 整改(2026-12-01): 反向代理场景可信代理开关; 凭据文件受限权限
+TRUST_PROXY = os.environ.get("ATH_TRUST_PROXY", "0") == "1"
+
+
+def client_ip(handler):
+    """P4 整改: 信任代理时按 X-Forwarded-For 取真实来源(最右跳), 默认不信任代理头。"""
+    if TRUST_PROXY:
+        xff = handler.headers.get("X-Forwarded-For", "")
+        if xff:
+            return xff.split(",")[-1].strip()
+    return handler.client_address[0]
+
 
 def load_json(path, default):
     try:
@@ -42,6 +54,7 @@ def save_json(path, obj):
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(obj, f, ensure_ascii=False, indent=2)
     os.replace(tmp, path)
+    os.chmod(path, 0o600)  # P4 整改: 凭据文件受限权限
 
 
 AUDIT_LOCK = threading.Lock()
@@ -60,6 +73,11 @@ if not KEYS:
     KEYS = {"server_secret": secrets.token_hex(32), "created_at": int(time.time())}
     save_json(KEYS_FILE, KEYS)
 SERVER_SECRET = KEYS["server_secret"].encode()
+try:
+    os.chmod(KEYS_FILE, 0o600)  # P4 整改: 既有凭据文件补受限权限
+    os.chmod(AGENTS_FILE, 0o600)
+except OSError:
+    pass
 
 
 def sign(payload: str) -> str:
@@ -176,7 +194,7 @@ class Handler(BaseHTTPRequestHandler):
     # ---------- GET ----------
     def do_GET(self):
         if self.path == "/.well-known/ath.json":
-            audit("discovery", ip=self.client_address[0])
+            audit("discovery", ip=client_ip(self))
             return self._send(200, {
                 "ath_version": ATH_VERSION,
                 "gateway_id": GATEWAY_ID,
@@ -196,6 +214,13 @@ class Handler(BaseHTTPRequestHandler):
             if err:
                 audit("protected_denied", reason=err, path=self.path)
                 return self._send(401, {"error": "unauthorized", "detail": err})
+            # P4 整改: 受保护端点强制 scope。路径段为服务策略 scope 名时按其校验,
+            # 其余路径默认要求 a2a:discover; 令牌未授予即拒绝, 不达后端。
+            seg = self.path[len("/ath/protected/"):].split("/")[0]
+            required = seg if seg in SERVICE_POLICY else "a2a:discover"
+            if required not in payload["scopes"]:
+                audit("scope_denied", agent=payload["agent_did"], required=required, path=self.path)
+                return self._send(403, {"error": "forbidden", "detail": "scope_not_granted"})
             audit("protected_access", agent=payload["agent_did"], path=self.path)
             return self._send(200, {"ok": True, "agent_did": payload["agent_did"],
                                     "scopes": payload["scopes"], "service": "hub-local"})
@@ -221,8 +246,8 @@ class Handler(BaseHTTPRequestHandler):
     # ---------- POST ----------
     def do_POST(self):
         gc_state()  # P2 修复: 过期状态清理
-        if not rate_allow(self.client_address[0]):  # P2 修复: 端点限流
-            audit("rate_limited", ip=self.client_address[0], path=self.path)
+        if not rate_allow(client_ip(self)):  # P2 修复: 端点限流
+            audit("rate_limited", ip=client_ip(self), path=self.path)
             return self._send(429, {"error": "too_many_requests"})
         try:
             req = self._body()
@@ -314,7 +339,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/ath/agents/register":
             # P3 整改: 身份注册落地。需注册凭证, 未配置注册通道即关闭 (fail-closed)
             if not REGISTRATION_SECRET:
-                audit("registration_closed", ip=self.client_address[0])
+                audit("registration_closed", ip=client_ip(self))
                 return self._send(503, {"error": "registration_closed",
                                         "detail": "registration channel not configured"})
             name = str(req.get("name", ""))[:64]
