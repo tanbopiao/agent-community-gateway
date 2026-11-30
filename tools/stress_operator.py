@@ -1,12 +1,7 @@
 #!/usr/bin/env python3
 #
-# Copyright 2026 元极恒一
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
+# Copyright 2026 深圳市火斗技术服务有限公司
+# 本文件为评估材料集组成部分，仅限评估用途查阅，未经书面许可不得复制或传播。
 
 # -*- coding: utf-8 -*-
 """压测算子 v0.1 — 约束运行时压力测试（单文件·纯标准库）
@@ -49,7 +44,7 @@ def load_runtime(src):
 
 
 def make_harness(RuntimeHarness, workdir, quota=None, tag="0"):
-    """标准被测笼头：报销闸模板（内置规则包）＋落盘台账＋可选输出配额。"""
+    """标准被测对象：报销闸模板（内置规则包）＋落盘台账＋可选输出配额。"""
     overrides = {"ledger_path": os.path.join(workdir, "ledger-%s.jsonl" % tag)}
     if quota is not None:
         overrides["stages"] = {"output": {"daily_quota": quota,
