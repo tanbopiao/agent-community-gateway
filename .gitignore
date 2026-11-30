@@ -1,0 +1,9 @@
+# 运行时数据（含密钥材料，严禁入库）
+data/
+gateway/data/
+*.jsonl
+!examples/*.json
+__pycache__/
+*.pyc
+# NFS 编辑残留
+.nfs*
