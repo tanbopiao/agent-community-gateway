@@ -224,19 +224,34 @@ def fingerprint(entry: dict) -> str:
 
 
 def load_pending_fingerprints() -> set:
-    path = os.path.join(PROPOSALS_DIR, "pending.jsonl")
-    fps = set()
-    if os.path.exists(path):
+    """台账用 pending.json（JSON 数组；仓规则 *.jsonl 严禁入库，故不用 jsonl）。"""
+    path = os.path.join(PROPOSALS_DIR, "pending.json")
+    if not os.path.exists(path):
+        return set()
+    try:
         with open(path, "r", encoding="utf-8") as f:
-            for line in f:
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    fps.add(json.loads(line).get("fingerprint", ""))
-                except Exception:
-                    continue
-    return fps
+            data = json.load(f)
+        return {item.get("fingerprint", "") for item in data if isinstance(item, dict)}
+    except Exception:
+        return set()
+
+
+def append_pending(item: dict):
+    """台账只追加不删改（条目永不移除，状态由宗源裁决后另行更新）。"""
+    path = os.path.join(PROPOSALS_DIR, "pending.json")
+    data = []
+    if os.path.exists(path):
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if not isinstance(data, list):
+                data = []
+        except Exception:
+            data = []
+    data.append(item)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+        f.write("\n")
 
 
 def suggest_action(entry: dict) -> str:
@@ -298,9 +313,7 @@ def write_proposals(results: list) -> list:
             "status": "pending",
         }
         # 台账追加（只增不覆盖）
-        with open(os.path.join(PROPOSALS_DIR, "pending.jsonl"), "a",
-                  encoding="utf-8") as f:
-            f.write(json.dumps(item, ensure_ascii=False) + "\n")
+        append_pending(item)
         # 可读提案稿按日追加
         ppath = os.path.join(
             PROPOSALS_DIR, f"{datetime.now(CST).strftime('%Y-%m-%d')}.md")
@@ -373,7 +386,7 @@ def main():
 
     outputs = [path,
                os.path.join(PROPOSALS_DIR, f"{datetime.now(CST).strftime('%Y-%m-%d')}.md"),
-               os.path.join(PROPOSALS_DIR, "pending.jsonl")]
+               os.path.join(PROPOSALS_DIR, "pending.json")]
     committed = git_commit([p for p in outputs if os.path.exists(p)])
     high = [r["repo"] for r in results if r["score"] >= 5]
     log(f"EXPLORE_OK 高价值候选（得分>=5）：{high if high else '无'}；"
