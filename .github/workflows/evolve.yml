@@ -18,16 +18,35 @@ jobs:
         with:
           python-version: "3.11"
 
+      # 档案与提案沉淀在独立 archive 分支，main 保持只读稳定（评审锚定基线）
+      - name: Restore pending ledger from archive branch
+        run: |
+          mkdir -p proposals
+          git fetch origin archive || true
+          git checkout origin/archive -- proposals/pending.json 2>/dev/null || echo "[]" > proposals/pending.json
+
       - name: Run evolve kernel
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}   # 平台 Secrets，不入仓明文
           XING41_API_KEY: ${{ secrets.XING41_API_KEY }}  # 思考核判读凭据（天翼 Xing4.1）
         run: python kernel/evolve.py
 
-      - name: Commit archive
+      - name: Commit archive to archive branch
         run: |
           git config user.name "evolve-kernel"
           git config user.email "evolve-kernel@users.noreply.github.com"
-          git add archive/ || true
+          mkdir -p /tmp/evolve-out
+          cp -r archive /tmp/evolve-out/ 2>/dev/null || true
+          cp -r proposals /tmp/evolve-out/ 2>/dev/null || true
+          if git rev-parse --verify origin/archive >/dev/null 2>&1; then
+            git checkout -b archive origin/archive
+          else
+            git checkout --orphan archive
+            git rm -rf . || true
+          fi
+          rm -rf archive proposals
+          cp -r /tmp/evolve-out/archive . 2>/dev/null || true
+          cp -r /tmp/evolve-out/proposals . 2>/dev/null || true
+          git add archive/ proposals/ 2>/dev/null || true
           git diff --cached --quiet || git commit -m "archive: auto evolve $(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          git push
+          git push origin archive
