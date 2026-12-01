@@ -4,6 +4,7 @@
     {"repo": "tanbopiao/constraint-runtime", "note": "配套压测运行时——网关行为约束的搭档仓"},
     {"repo": "langchain-ai/langchain", "note": "智能体框架头部"},
     {"repo": "microsoft/autogen", "note": "多智能体框架"},
-    {"repo": "All-Hands-AI/OpenHands", "note": "自主编码智能体"}
+    {"repo": "All-Hands-AI/OpenHands", "note": "自主编码智能体"},
+    {"repo": "ath-protocol/agent-trust-handshake-protocol", "note": "ATH 协议官方仓——盯 2.0 规格草案与路线图更新，落库即出提案候裁（2026-12-01 预研后加入）"}
   ]
 }
