@@ -88,7 +88,7 @@ class ATHConnector:
         注册凭证 = HMAC-SHA256(注册密钥, "register:" + 账号名)，只对固定账号名有效。
         """
         status, resp = self._post("/ath/agents/register", {
-            "account": account, "credential": registration_credential,
+            "name": account, "registration_proof": registration_credential,
             "scopes": scopes or ["a2a:discover"],
         })
         if status != 200:
