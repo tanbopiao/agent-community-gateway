@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""ATH 网关功能测试套件 v1.0 —— 40 项核对题（评审锚点规范口径：客观项逐项附证据）
+"""ATH 网关功能测试套件 v1.1 —— 44 项核对题（评审锚点规范口径：客观项逐项附证据）
 
 用法: python3 tests/test_ath_gateway.py
-输出: 每项 PASS/FAIL 与证据行, 末尾汇总 43/43 或列出失败项。
+输出: 每项 PASS/FAIL 与证据行, 末尾汇总 44/44 或列出失败项。
 """
 import json, os, subprocess, sys, time, urllib.request, secrets, tempfile, shutil, threading, hashlib
 
@@ -164,6 +164,21 @@ def main():
         s, r = call("POST", "/ath/auth/confirm", {"request_id": r4a.get("request_id"), "approved": True})
         check("T16 确认通道未配置即关闭", s == 503 and r.get("error") == "confirmation_channel_not_configured",
               f"status={s} err={r.get('error')}")
+
+        # ---- ATH 2.0 对照项核验 (2026-12-01): 吊销名单账本重放 ----
+        # T44 同数据目录重启, 已吊销令牌仍拒绝 (重启不丢吊销状态, 无需人工确认)
+        p.terminate()
+        p.wait(timeout=5)
+        p = subprocess.Popen([sys.executable, GW, str(PORT)], env=env,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        for _ in range(50):
+            try:
+                call("GET", "/health"); break
+            except Exception:
+                time.sleep(0.2)
+        s, r = call("GET", "/ath/protected/resource", token=token)
+        check("T44 重启后吊销名单重放恢复", s == 401 and r.get("detail") == "revoked",
+              f"status={s} detail={r.get('detail')}")
     finally:
         p.terminate()
         shutil.rmtree(tmp, ignore_errors=True)

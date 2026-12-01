@@ -5,6 +5,7 @@ ATH 智能体可信握手协议网关 · 云端中枢接入件 v0.1
 依据: github.com/ath-protocol/agent-trust-handshake-protocol (specification/0.1, schema/0.1)
 模式: 网关模式 (Agent -> ATH Gateway -> 后端服务), 纯标准库, 零第三方依赖
 说明: 首版签名采用 HMAC-SHA256 对称证明 (demo 参考实现同口径), Ed25519 非对称升级列入 ATH 2.0 对照项
+      吊销名单已升级为审计账本重放恢复 (ATH 2.0 对照项 2026-12-01 办结): 重启后从账本 token_revoked 事件重建名单
 """
 import json, hmac, hashlib, secrets, time, os, sys, threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -173,9 +174,38 @@ AGENTS = load_json(AGENTS_FILE, {})
 class State:
     handshakes = {}   # hs_id -> {client_did, nonce_a, ts}
     pending_auth = {} # request_id -> {client_did, user_id, requested, ts}
-    revoked = set()   # jti 吊销名单
+    revoked = set()   # jti 吊销名单 (ATH 2.0 对照项: 启动时从审计账本重放恢复, 重启不丢)
     used_nonces = {}  # P2 修复: nonce_a -> ts, 防重放 (单次有效)
     rate = {}         # P2 修复: ip -> [window_start, count], 端点限流
+
+
+def _load_revoked():
+    """ATH 2.0 对照项(2026-12-01): 吊销名单账本重放。
+    启动时重放审计账本, 从 token_revoked 事件恢复吊销名单——重启后吊销状态不丢,
+    无需人工确认。旧格式记录(无 hash 字段)同样参与重放; 吊销为单调操作, 无需回滚。"""
+    restored = 0
+    try:
+        with open(AUDIT_FILE, "r", encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    rec = json.loads(line)
+                except Exception:
+                    continue
+                if rec.get("event") == "token_revoked" and rec.get("jti"):
+                    if rec["jti"] not in State.revoked:
+                        State.revoked.add(rec["jti"])
+                        restored += 1
+    except FileNotFoundError:
+        pass
+    except Exception:
+        pass  # 账本缺失或损坏时不阻断启动, 名单退化为空(与旧版行为一致)
+    return restored
+
+
+REVOKED_RESTORED = _load_revoked()
 
 
 STATE_LOCK = threading.Lock()  # P2 修复: 状态表并发访问加锁
@@ -568,6 +598,7 @@ if __name__ == "__main__":
         sys.exit(0)
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 9130
     seed_default_agent()
+    audit("revocation_replay", restored=REVOKED_RESTORED)  # ATH 2.0 对照项: 吊销重放留痕
     audit("gateway_start", port=port)
     print(f"ATH Gateway v{ATH_VERSION} listening on :{port}  did={GATEWAY_DID}", flush=True)
     AthServer(("127.0.0.1", port), Handler).serve_forever()
