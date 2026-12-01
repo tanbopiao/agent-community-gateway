@@ -9,6 +9,7 @@ ATH 智能体可信握手协议网关 · 云端中枢接入件 v0.1
 """
 import json, hmac, hashlib, secrets, time, os, sys, threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlparse, parse_qs, unquote
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.environ.get("ATH_DATA_DIR") or os.path.join(BASE_DIR, "data")
@@ -211,6 +212,132 @@ REVOKED_RESTORED = _load_revoked()
 STATE_LOCK = threading.Lock()  # P2 修复: 状态表并发访问加锁
 
 
+# ---- 可信 A2A 记忆通道(2026-12-02): 网关侧记忆账本, 令牌+身份头双重校验 ----
+# 接缝闭环: 上报/校验请求须持有效 ATH 令牌, 且 X-ATH-DID 与令牌主体(agent_did)一致;
+# 此前该身份头仅为透传预留, 自本版起网关侧真实校验, 不一致即拒绝。
+MEM_LOCK = threading.Lock()
+
+
+def _mem_canonical(obj) -> str:
+    return json.dumps(obj, ensure_ascii=False, sort_keys=True)
+
+
+def _mem_leaf(entry_hash: str) -> str:
+    return hashlib.sha256(entry_hash.encode()).hexdigest()
+
+
+class MemoryLedger:
+    """哈希链 + Merkle 记忆账本(内存态)。
+
+    entry_hash = SHA-256(prev_hash + canonical(memory)); 叶子哈希 = SHA-256(entry_hash);
+    Merkle 路径支持第三方仅凭 leaf + path + root 验证成员关系, 不暴露整本账本。
+    边界(如实标注): 纯内存实现, 进程退出账本即失; 持久化对接由后端服务承接。
+    """
+
+    GENESIS = "0" * 64
+
+    def __init__(self):
+        self.entries = []
+        self.last_hash = self.GENESIS
+
+    def report(self, memory: dict, trust_level: str, agent_did: str) -> dict:
+        with MEM_LOCK:
+            prev = self.last_hash
+            entry_hash = hashlib.sha256((prev + _mem_canonical(memory)).encode()).hexdigest()
+            mid = f"m-{len(self.entries) + 1:04d}"
+            self.entries.append({"memory_id": mid, "prev_hash": prev, "entry_hash": entry_hash,
+                                 "memory": memory, "trust_level": trust_level,
+                                 "agent_did": agent_did, "ts": int(time.time())})
+            self.last_hash = entry_hash
+            root, path = self._merkle(entry_hash)
+            return {"memory_id": mid, "entry_hash": entry_hash, "prev_hash": prev,
+                    "leaf": _mem_leaf(entry_hash), "merkle_root": root, "merkle_path": path,
+                    "memory": memory, "trusted": True, "agent_did": agent_did}
+
+    def _merkle(self, target_entry_hash: str):
+        leaves = [_mem_leaf(e["entry_hash"]) for e in self.entries]
+        idx = next(i for i, e in enumerate(self.entries) if e["entry_hash"] == target_entry_hash)
+        levels = [list(leaves)]
+        level = list(leaves)
+        while len(level) > 1:
+            nxt = [hashlib.sha256((level[i] + level[i + 1]).encode()).hexdigest()
+                   for i in range(0, len(level) - 1, 2)]
+            if len(level) % 2 == 1:  # 奇数节点复制补齐, 保证满二叉树
+                nxt.append(hashlib.sha256((level[-1] + level[-1]).encode()).hexdigest())
+            level = nxt
+            levels.append(level)
+        root = level[0] if level else self.GENESIS
+        path, i = [], idx
+        for lv in levels[:-1]:
+            sib = i ^ 1
+            if sib >= len(lv):
+                sib = i
+            path.append({"side": "left" if sib < i else "right", "hash": lv[sib]})
+            i //= 2
+        return root, path
+
+    def verify(self, credential: dict, memory=None):
+        """返回 (valid, reason)。链式哈希重算 + 记忆体比对 + Merkle 路径 + 根新鲜度。"""
+        mid = credential.get("memory_id")
+        entry = next((e for e in self.entries if e["memory_id"] == mid), None)
+        if not entry:
+            return False, "unknown_memory_id"
+        recompute = hashlib.sha256((entry["prev_hash"] + _mem_canonical(entry["memory"])).encode()).hexdigest()
+        if recompute != entry["entry_hash"]:
+            return False, "chain_hash_mismatch"
+        if memory is not None and _mem_canonical(memory) != _mem_canonical(entry["memory"]):
+            return False, "memory_mismatch"
+        path = credential.get("merkle_path")
+        if path is None:
+            return False, "missing_merkle_path"
+        cur = _mem_leaf(entry["entry_hash"])
+        for step in path:
+            sib = step.get("hash", "")
+            cur = (hashlib.sha256((sib + cur).encode()).hexdigest()
+                   if step.get("side") == "left"
+                   else hashlib.sha256((cur + sib).encode()).hexdigest())
+        if cur != credential.get("merkle_root"):
+            return False, "merkle_root_mismatch"
+        root_now, _ = self._merkle(entry["entry_hash"])
+        if root_now != credential.get("merkle_root"):
+            return False, "stale_root"
+        return True, None
+
+    def query(self, subject: str) -> list:
+        return [{"memory_id": e["memory_id"], "memory": e["memory"],
+                 "entry_hash": e["entry_hash"], "agent_did": e["agent_did"]}
+                for e in self.entries if e["memory"].get("subject") == subject]
+
+
+MEM_LEDGER = MemoryLedger()
+
+# 可信 A2A 通道读权限: 查询/校验/路径证明任一授予即可
+A2A_READ_SCOPES = ("a2a:discover", "a2a:tasks:read")
+
+
+def _a2a_auth(handler, required_scope=None):
+    """可信 A2A 通道鉴权: Bearer ATH 令牌有效 + X-ATH-DID 与令牌主体一致 + scope 授予。
+
+    required_scope 为 None 时按读权限(A2A_READ_SCOPES 任一)判定。
+    返回 (token_payload, None) 或 (None, (http_code, body))。
+    """
+    token = handler._auth_bearer()
+    payload, err = verify_token(token) if token else (None, "missing")
+    if err:
+        return None, (401, {"error": "unauthorized", "detail": err})
+    claimed = handler.headers.get("X-ATH-DID", "")
+    if not claimed or claimed != payload["agent_did"]:
+        audit("a2a_identity_mismatch", agent=payload["agent_did"], claimed=claimed, path=handler.path)
+        return None, (401, {"error": "identity_mismatch",
+                            "detail": "X-ATH-DID 与令牌主体不一致(可信通道拒绝)"})
+    scopes = payload.get("scopes", [])
+    ok = (required_scope in scopes) if required_scope else bool(A2A_READ_SCOPES and set(A2A_READ_SCOPES) & set(scopes))
+    if not ok:
+        audit("a2a_scope_denied", agent=payload["agent_did"], required=required_scope, path=handler.path)
+        return None, (403, {"error": "forbidden", "detail": "scope_not_granted"})
+    return payload, None
+
+
 def gc_state(now=None):
     """P2 修复: 过期状态清理。每次进入 POST 入口调用, 清理超时握手/授权/nonce。"""
     now = now or int(time.time())
@@ -351,6 +478,30 @@ class Handler(BaseHTTPRequestHandler):
 
         if self.path == "/health":
             return self._send(200, {"ok": True, "service": "ath-gateway", "version": ATH_VERSION})
+
+        if self.path.startswith("/a2a/query"):
+            payload, err = _a2a_auth(self)
+            if err:
+                code, body = err
+                return self._send(code, body)
+            subject = unquote(parse_qs(urlparse(self.path).query).get("subject", [""])[0])
+            hits = MEM_LEDGER.query(subject)
+            audit("a2a_query", agent=payload["agent_did"], subject=subject, hits=len(hits))
+            return self._send(200, {"ok": True, "hits": hits})
+
+        if self.path.startswith("/merkle/proof"):
+            payload, err = _a2a_auth(self)
+            if err:
+                code, body = err
+                return self._send(code, body)
+            mid = parse_qs(urlparse(self.path).query).get("memory_id", [""])[0]
+            entry = next((e for e in MEM_LEDGER.entries if e["memory_id"] == mid), None)
+            if not entry:
+                return self._send(404, {"error": "not_found", "detail": "unknown_memory_id"})
+            root, path = MEM_LEDGER._merkle(entry["entry_hash"])
+            audit("a2a_merkle_proof", agent=payload["agent_did"], memory_id=mid)
+            return self._send(200, {"memory_id": mid, "leaf": _mem_leaf(entry["entry_hash"]),
+                                    "merkle_root": root, "merkle_path": path})
 
         return self._send(404, {"error": "not_found"})
 
@@ -556,6 +707,28 @@ class Handler(BaseHTTPRequestHandler):
             State.revoked.add(payload["jti"])
             audit("token_revoked", jti=payload["jti"], agent=payload["agent_did"])
             return self._send(200, {"ok": True})
+
+        if self.path == "/a2a/report":
+            payload, err = _a2a_auth(self, "truth:report")
+            if err:
+                code, body = err
+                return self._send(code, body)
+            memory = req.get("memory")
+            if not isinstance(memory, dict) or not memory.get("subject") or not memory.get("claim"):
+                audit("a2a_report_rejected", agent=payload["agent_did"], reason="invalid_memory")
+                return self._send(400, {"error": "invalid_memory", "detail": "subject/claim 必填"})
+            cred = MEM_LEDGER.report(memory, str(req.get("trust_level", "observed")), payload["agent_did"])
+            audit("a2a_report", agent=payload["agent_did"], memory_id=cred["memory_id"])
+            return self._send(200, cred)
+
+        if self.path == "/a2a/verify":
+            payload, err = _a2a_auth(self)
+            if err:
+                code, body = err
+                return self._send(code, body)
+            valid, reason = MEM_LEDGER.verify(req.get("credential", {}), req.get("memory"))
+            audit("a2a_verify", agent=payload["agent_did"], valid=valid, reason=reason)
+            return self._send(200, {"valid": valid, "reason": reason})
 
         return self._send(404, {"error": "not_found"})
 
