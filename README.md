@@ -24,6 +24,7 @@
 | [gateway/ath_gateway.py](gateway/ath_gateway.py) | ATH 可信握手网关：发现文档、九步握手、三方权限交集、令牌颁发与吊销、审计账本。纯标准库，`python3 gateway/ath_gateway.py [端口]` 即起 |
 | [gateway/l3_gateway.py](gateway/l3_gateway.py) | L3 靶场预约网关：受邀节点预约、攻防重放调度、判分汇总、得分单本人可取。依赖节点注册表（[examples/external_nodes.sample.json](examples/external_nodes.sample.json) 为示例格式） |
 | [tools/stress_operator.py](tools/stress_operator.py) | 压测算子：selftest 判定线 → L1 吞吐基线 → L2 并发压测，配套 [constraint-runtime](https://github.com/tanbopiao/constraint-runtime) 使用（`--src` 指向其检出目录的 `src/`） |
+| [connector/ath-connector/](connector/ath-connector/) | 社区集成 · ATH 连接器：智能体侧接入网关的客户端封装，九步握手＋A2A v1.0 便捷通道，纯标准库（[SKILL.md](connector/ath-connector/SKILL.md) 为智能体使用说明） |
 
 部署形态为网关模式：网关本机回环监听，经反向代理对外，后端服务零改动。配置经环境变量注入（`ATH_GATEWAY_DID`、`ATH_GATEWAY_ID`、`ATH_PUBLIC_BASE`、`L3_REGISTRY`、`L3_GATE_URL`、`L3_PORT` 等），默认值为通用占位。
 
