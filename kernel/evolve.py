@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-evolve-kernel 寄生内核 · 采集器/判读器/归档器
+evolve-kernel 寄生内核 · 采集器/判读器/归档器/提案器
 流程：读 watchlist.json -> 逐仓调 GitHub 公开 API 取最近动态 -> 规则打分 ->
      高价值仓（得分>=5）交思考核 Xing4.1 语义判读 -> 生成 markdown 档案
-     archive/YYYY-MM-DD.md -> git commit（只增不覆盖）
+     archive/YYYY-MM-DD.md -> 高价值判读自动生成候裁提案（proposals/，含建议
+     动作与依据，pending.jsonl 台账只增不覆盖，指纹去重防重复提案）-> git commit
 凭据：全部走平台 Secrets（GITHUB_TOKEN 可选；XING41_API_KEY 思考核，本地用
      TIANYI_XING41_API_KEY 兜底），不入仓明文。思考核失败自动降级为纯规则打分。
 """
@@ -19,6 +20,7 @@ from datetime import datetime, timezone, timedelta
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WATCHLIST = os.path.join(ROOT, "kernel", "watchlist.json")
 ARCHIVE_DIR = os.path.join(ROOT, "archive")
+PROPOSALS_DIR = os.path.join(ROOT, "proposals")
 
 # 思考核（天翼 Xing4.1-Preview，OpenAI 兼容接口；免费额度至 2026-12-30）
 XING41_BASE = "https://api-maas.teleai.com.cn/v1"
@@ -214,22 +216,124 @@ def render_archive(results: list, since: datetime) -> str:
     return "\n".join(lines)
 
 
-def git_commit(path: str) -> bool:
-    """档案落盘后 git 提交；无变化则跳过。"""
+def fingerprint(entry: dict) -> str:
+    """提案指纹：仓 + 最新 release tag + 最新 commit sha，用于去重防重复提案。"""
+    rel = entry["releases"][0]["tag"] if entry["releases"] else ""
+    com = entry["commits"][0]["sha"] if entry["commits"] else ""
+    return f"{entry['repo']}|{rel}|{com}"
+
+
+def load_pending_fingerprints() -> set:
+    path = os.path.join(PROPOSALS_DIR, "pending.jsonl")
+    fps = set()
+    if os.path.exists(path):
+        with open(path, "r", encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    fps.add(json.loads(line).get("fingerprint", ""))
+                except Exception:
+                    continue
+    return fps
+
+
+def suggest_action(entry: dict) -> str:
+    """按动态类型给建议动作（确定性规则，候宗源当次令后才执行）。"""
+    if entry["releases"]:
+        tags = ", ".join(r["tag"] for r in entry["releases"])
+        return (f"关注新版本（{tags}），候裁是否评估其对网关标准/"
+                f"信通院评估材料的影响")
+    kw = set()
+    for c in entry["commits"]:
+        low = c["message"].lower()
+        for k in KEYWORDS:
+            if k in low:
+                kw.add(k)
+    if kw:
+        return (f"命中架构级关键词 {sorted(kw)}，候裁是否列入深扫/收编雷达")
+    return "持续观察，暂不建议动作"
+
+
+def render_proposal(entry: dict) -> str:
+    now = datetime.now(CST)
+    lines = [
+        f"## 候裁提案：{entry['repo']}",
+        f"- 提出时间：{now.strftime('%Y-%m-%d %H:%M')} CST（evolve-kernel 自动生成）",
+        f"- 得分：{entry['score']}（{'；'.join(entry['reasons']) or '无'}）",
+    ]
+    if entry.get("judge"):
+        lines.append("- 判读意见（思考核 Xing4.1）：" + entry["judge"].replace("\n", " "))
+    else:
+        lines.append("- 判读意见：思考核不可用，本次按规则打分提案")
+    lines.append(f"- 建议动作：{suggest_action(entry)}")
+    for rel in entry["releases"]:
+        lines.append(f"- 依据：release [{rel['tag']}] {rel['url']}")
+    for c in entry["commits"][:5]:
+        lines.append(f"- 依据：commit {c['sha']} {c['message']} {c['url']}")
+    lines.append("- 状态：候宗源当次令，公开动作一个不做")
+    lines.append("")
+    return "\n".join(lines)
+
+
+def write_proposals(results: list) -> list:
+    """高价值判读 -> 候裁提案落盘（只增不覆盖，指纹去重）。返回新提案条目。"""
+    os.makedirs(PROPOSALS_DIR, exist_ok=True)
+    seen = load_pending_fingerprints()
+    new_items = []
+    for entry in sorted(results, key=lambda x: -x["score"]):
+        if entry["score"] < 5:
+            continue
+        fp = fingerprint(entry)
+        if fp in seen:
+            log(f"提案去重跳过：{entry['repo']}（指纹已入台账）")
+            continue
+        item = {
+            "ts": datetime.now(CST).isoformat(),
+            "repo": entry["repo"],
+            "score": entry["score"],
+            "fingerprint": fp,
+            "action": suggest_action(entry),
+            "status": "pending",
+        }
+        # 台账追加（只增不覆盖）
+        with open(os.path.join(PROPOSALS_DIR, "pending.jsonl"), "a",
+                  encoding="utf-8") as f:
+            f.write(json.dumps(item, ensure_ascii=False) + "\n")
+        # 可读提案稿按日追加
+        ppath = os.path.join(
+            PROPOSALS_DIR, f"{datetime.now(CST).strftime('%Y-%m-%d')}.md")
+        block = render_proposal(entry)
+        if os.path.exists(ppath):
+            with open(ppath, "a", encoding="utf-8") as f:
+                f.write("\n---\n\n" + block)
+        else:
+            with open(ppath, "w", encoding="utf-8") as f:
+                f.write(f"# 候裁提案 {datetime.now(CST).strftime('%Y-%m-%d')}\n\n" + block)
+        seen.add(fp)
+        new_items.append(item)
+        log(f"候裁提案已生成：{entry['repo']}（{item['action']}）")
+    return new_items
+
+
+def git_commit(paths: list) -> bool:
+    """档案/提案落盘后 git 提交；无变化则跳过。"""
     def run(*args):
         return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True)
-    run("add", os.path.relpath(path, ROOT))
+    for p in paths:
+        run("add", os.path.relpath(p, ROOT))
     status = run("status", "--porcelain")
     if not status.stdout.strip():
         log("档案无变化，跳过提交")
         return False
     cp = run("-c", "user.name=evolve-kernel",
              "-c", "user.email=evolve-kernel@users.noreply.github.com",
-             "commit", "-m", f"archive: {os.path.basename(path)}")
+             "commit", "-m", "archive: " + ", ".join(os.path.relpath(p, ROOT) for p in paths))
     if cp.returncode != 0:
         log(f"git commit 失败：{cp.stderr.strip()[:200]}")
         return False
-    log(f"git 提交完成：{os.path.basename(path)}")
+    log(f"git 提交完成：{', '.join(os.path.relpath(p, ROOT) for p in paths)}")
     return True
 
 
@@ -264,14 +368,22 @@ def main():
             f.write(content)
     log(f"档案落盘：{path}")
 
-    committed = git_commit(path)
+    # 判读 -> 候裁提案回流闭环：高价值判读自动成提案，候宗源当次令
+    proposals = write_proposals(results)
+
+    outputs = [path,
+               os.path.join(PROPOSALS_DIR, f"{datetime.now(CST).strftime('%Y-%m-%d')}.md"),
+               os.path.join(PROPOSALS_DIR, "pending.jsonl")]
+    committed = git_commit([p for p in outputs if os.path.exists(p)])
     high = [r["repo"] for r in results if r["score"] >= 5]
-    log(f"EXPLORE_OK 高价值候选（得分>=5）：{high if high else '无'}")
+    log(f"EXPLORE_OK 高价值候选（得分>=5）：{high if high else '无'}；"
+        f"新提案 {len(proposals)} 条")
     print(json.dumps({
         "status": "EXPLORE_OK",
         "archive": path,
         "committed": committed,
         "high_value": high,
+        "new_proposals": proposals,
         "repos": len(results),
     }, ensure_ascii=False))
 
