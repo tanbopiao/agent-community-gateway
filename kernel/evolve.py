@@ -5,13 +5,14 @@ evolve-kernel 寄生内核 · 采集器/判读器/归档器/提案器
 流程：读 watchlist.json -> 逐仓调 GitHub 公开 API 取最近动态 -> 规则打分 ->
      高价值仓（得分>=5）交思考核 Xing4.1 语义判读 -> 生成 markdown 档案
      archive/YYYY-MM-DD.md -> 高价值判读自动生成候裁提案（proposals/，含建议
-     动作与依据，pending.jsonl 台账只增不覆盖，指纹去重防重复提案）-> git commit
+     动作与依据，pending.json 台账只增不覆盖，指纹去重防重复提案）
+提交：本脚本只负责落盘，git 提交由 .github/workflows/evolve.yml 统一执行——
+     档案与提案提交到独立 archive 分支，main 保持只读稳定（评审锚定基线）。
 凭据：全部走平台 Secrets（GITHUB_TOKEN 可选；XING41_API_KEY 思考核，本地用
      TIANYI_XING41_API_KEY 兜底），不入仓明文。思考核失败自动降级为纯规则打分。
 """
 import json
 import os
-import subprocess
 import sys
 import urllib.request
 import urllib.error
@@ -217,10 +218,10 @@ def render_archive(results: list, since: datetime) -> str:
 
 
 def fingerprint(entry: dict) -> str:
-    """提案指纹：仓 + 最新 release tag + 最新 commit sha，用于去重防重复提案。"""
-    rel = entry["releases"][0]["tag"] if entry["releases"] else ""
-    com = entry["commits"][0]["sha"] if entry["commits"] else ""
-    return f"{entry['repo']}|{rel}|{com}"
+    """提案指纹：仓 + 建议动作，用于去重防重复提案。
+    同仓动态未改变建议动作时不重复提案（避免观察仓每小时新提交
+    导致指纹变化、近重复提案按小时累积的问题）。"""
+    return f"{entry['repo']}|{suggest_action(entry)}"
 
 
 def load_pending_fingerprints() -> set:
@@ -330,26 +331,6 @@ def write_proposals(results: list) -> list:
     return new_items
 
 
-def git_commit(paths: list) -> bool:
-    """档案/提案落盘后 git 提交；无变化则跳过。"""
-    def run(*args):
-        return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True)
-    for p in paths:
-        run("add", os.path.relpath(p, ROOT))
-    status = run("status", "--porcelain")
-    if not status.stdout.strip():
-        log("档案无变化，跳过提交")
-        return False
-    cp = run("-c", "user.name=evolve-kernel",
-             "-c", "user.email=evolve-kernel@users.noreply.github.com",
-             "commit", "-m", "archive: " + ", ".join(os.path.relpath(p, ROOT) for p in paths))
-    if cp.returncode != 0:
-        log(f"git commit 失败：{cp.stderr.strip()[:200]}")
-        return False
-    log(f"git 提交完成：{', '.join(os.path.relpath(p, ROOT) for p in paths)}")
-    return True
-
-
 def main():
     repos = load_watchlist()
     window_hours = 24
@@ -384,17 +365,12 @@ def main():
     # 判读 -> 候裁提案回流闭环：高价值判读自动成提案，候宗源当次令
     proposals = write_proposals(results)
 
-    outputs = [path,
-               os.path.join(PROPOSALS_DIR, f"{datetime.now(CST).strftime('%Y-%m-%d')}.md"),
-               os.path.join(PROPOSALS_DIR, "pending.json")]
-    committed = git_commit([p for p in outputs if os.path.exists(p)])
     high = [r["repo"] for r in results if r["score"] >= 5]
     log(f"EXPLORE_OK 高价值候选（得分>=5）：{high if high else '无'}；"
-        f"新提案 {len(proposals)} 条")
+        f"新提案 {len(proposals)} 条（提交由工作流统一执行，落 archive 分支）")
     print(json.dumps({
         "status": "EXPLORE_OK",
         "archive": path,
-        "committed": committed,
         "high_value": high,
         "new_proposals": proposals,
         "repos": len(results),
