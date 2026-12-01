@@ -10,6 +10,12 @@ ATH 智能体可信握手协议网关 · 云端中枢接入件 v0.1
 import json, hmac, hashlib, secrets, time, os, sys, threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+try:
+    import did_oan  # 工物所 OpenAgenet did:oan 适配层 (同目录)
+except ImportError:  # 兜底: 直接以脚本运行时
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import did_oan
+
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.environ.get("ATH_DATA_DIR") or os.path.join(BASE_DIR, "data")
 os.makedirs(DATA_DIR, exist_ok=True)
@@ -371,11 +377,14 @@ class Handler(BaseHTTPRequestHandler):
 
         if self.path == "/ath/handshake/init":
             # 步骤1-2: 校验请求, 返回握手响应
+            # 工物所身份网络线适配(2026-12-02): 准入放宽为 did:ath: 或语法合法的 did:oan:
             client_did = req.get("client_did", "")
             nonce_a = req.get("nonce", "")
-            if not client_did.startswith("did:ath:") or not nonce_a:
+            if not did_oan.valid_client_did(client_did) or not nonce_a:
                 audit("handshake_init_rejected", client_did=client_did)
                 return self._send(400, {"error": "invalid_request"})
+            if client_did.startswith(did_oan.OAN_DID_PREFIX):
+                audit("handshake_init_oan", client_did=client_did)
             with STATE_LOCK:  # P2 修复: nonce 单次有效, 重放拒绝
                 if nonce_a in State.used_nonces:
                     audit("nonce_replay_rejected", client_did=client_did)
