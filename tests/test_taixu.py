@@ -14,35 +14,43 @@ import taixu  # noqa: E402
 
 class TristateTest(unittest.TestCase):
     def test_trigram_mapping(self):
-        # 1107 号卷宗：天2阳生发 / 地0阴敛藏 / 人1中枢和
-        self.assertEqual(taixu.TRIGRAM_TO_STATE, {"天": 2, "地": 0, "人": 1})
+        # 1107 号卷宗＋2026-12-03 宗源令：天1阳生发 / 地-1阴敛藏 / 人0中枢和
+        self.assertEqual(taixu.TRIGRAM_TO_STATE, {"天": 1, "地": -1, "人": 0})
+
+    def test_state_constants(self):
+        self.assertEqual(taixu.STATE_YIN, -1)
+        self.assertEqual(taixu.STATE_ZHONG, 0)
+        self.assertEqual(taixu.STATE_YANG, 1)
+        self.assertEqual(taixu.XUANSHU, "0*")
 
     def test_transition_through_pivot_allowed(self):
+        self.assertTrue(taixu.can_transition(-1, 0))
         self.assertTrue(taixu.can_transition(0, 1))
-        self.assertTrue(taixu.can_transition(1, 2))
-        self.assertTrue(taixu.can_transition(2, 1))
         self.assertTrue(taixu.can_transition(1, 0))
+        self.assertTrue(taixu.can_transition(0, -1))
 
     def test_direct_yin_yang_transition_forbidden(self):
-        # 无枢则不化：0↔2 禁止直转
-        self.assertFalse(taixu.can_transition(0, 2))
-        self.assertFalse(taixu.can_transition(2, 0))
+        # 无枢则不化：-1↔1 禁止直转
+        self.assertFalse(taixu.can_transition(-1, 1))
+        self.assertFalse(taixu.can_transition(1, -1))
 
     def test_coupling_closed_rules(self):
-        self.assertEqual(taixu.couple(0, 0), 0)
-        self.assertEqual(taixu.couple(2, 2), 2)
-        self.assertEqual(taixu.couple(0, 2), 1)
-        self.assertEqual(taixu.couple(2, 0), 1)
+        self.assertEqual(taixu.couple(-1, -1), -1)
         self.assertEqual(taixu.couple(1, 1), 1)
+        self.assertEqual(taixu.couple(-1, 1), 0)
+        self.assertEqual(taixu.couple(1, -1), 0)
+        self.assertEqual(taixu.couple(0, 0), 0)
 
     def test_coupling_with_zhong_returns_xuanshu(self):
-        # G2 缺口候裁：1+0/1+2 输出态未封闭，返回悬枢不硬分配
-        self.assertEqual(taixu.couple(1, 0), taixu.XUANSHU)
-        self.assertEqual(taixu.couple(1, 2), taixu.XUANSHU)
+        # G2 缺口候裁：0+-1/0+1 输出态未封闭，返回悬枢不硬分配
+        self.assertEqual(taixu.couple(0, -1), taixu.XUANSHU)
+        self.assertEqual(taixu.couple(0, 1), taixu.XUANSHU)
 
     def test_invalid_state_rejected(self):
         with self.assertRaises(taixu.TaixuError):
             taixu.can_transition(3, 0)
+        with self.assertRaises(taixu.TaixuError):
+            taixu.can_transition(-2, 0)
 
     def test_coupling_invalid_input_rejected(self):
         # 评审硬伤 1 整改：非法入参抛错，不得静默并入悬枢
@@ -51,7 +59,9 @@ class TristateTest(unittest.TestCase):
         with self.assertRaises(taixu.TaixuError):
             taixu.couple(3, 1)
         with self.assertRaises(taixu.TaixuError):
-            taixu.couple(-1, 0)
+            taixu.couple(2, 0)
+        with self.assertRaises(taixu.TaixuError):
+            taixu.couple(0, 2)
 
 
 class XuanfuTest(unittest.TestCase):
@@ -89,7 +99,7 @@ class JiuzanTest(unittest.TestCase):
             self.assertEqual(len(taixu.jiu_zan(idx)), 9)
 
     def test_fifth_zan_is_pivot(self):
-        # 逢五为枢：第五赞两重皆【1】，且全书唯一枢位赞
+        # 逢五为枢：第五赞两重皆【0】（中），且全书唯一枢位赞
         for idx in range(0, 81, 9):
             zan = taixu.jiu_zan(idx)
             self.assertTrue(zan[4]["为枢"])
@@ -97,7 +107,7 @@ class JiuzanTest(unittest.TestCase):
         pivots = taixu.pivot_positions()
         self.assertEqual(len(pivots), 1)
         self.assertEqual(pivots[0]["赞位"], 5)
-        self.assertEqual(pivots[0]["两重"], [1, 1])
+        self.assertEqual(pivots[0]["两重"], [0, 0])
 
 
 class LedgerTest(unittest.TestCase):
