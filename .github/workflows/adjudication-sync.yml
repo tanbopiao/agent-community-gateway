@@ -1,0 +1,53 @@
+name: adjudication-sync
+
+on:
+  schedule:
+    - cron: "50 * * * *"   # 每小时第 50 分跑一次（2026-12-03 宗源令：裁决册自动同步，云端兜底）
+  workflow_dispatch: {}       # 支持手动触发
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      # 裁决录入正源在 main 侧 proposals/adjudications.json（沙箱录入后推 main）；
+      # 本工作流把裁决册同步到 archive 分支，并给 pending.json 已裁条目补归档注记。
+      - name: Prepare ledger files
+        run: |
+          mkdir -p /tmp/sync-out
+          git fetch origin archive || true
+          # main 侧裁决册（正源，只读）
+          cp proposals/adjudications.json /tmp/sync-out/main-adjudications.json
+          # archive 侧裁决册与台账（缺失按空册）
+          git show origin/archive:proposals/adjudications.json > /tmp/sync-out/archive-adjudications.json 2>/dev/null || echo "[]" > /tmp/sync-out/archive-adjudications.json
+          git show origin/archive:proposals/pending.json > /tmp/sync-out/pending.json 2>/dev/null || echo "[]" > /tmp/sync-out/pending.json
+
+      - name: Run adjudication sync
+        run: python kernel/adjudication_sync.py --main-path /tmp/sync-out/main-adjudications.json --archive-path /tmp/sync-out/archive-adjudications.json --pending-path /tmp/sync-out/pending.json
+
+      # 有变化才有提交（git diff --cached --quiet 兜住空跑）；先拷 /tmp 再切分支，
+      # 避免与归档分支同名文件撞车（12-02 evolve 连挂 11 次的经验）
+      - name: Commit and push archive
+        run: |
+          git config user.name "adjudication-sync"
+          git config user.email "adjudication-sync@users.noreply.github.com"
+          if git rev-parse --verify origin/archive >/dev/null 2>&1; then
+            git checkout -b archive origin/archive
+          else
+            git checkout --orphan archive
+            git rm -rf . || true
+          fi
+          mkdir -p proposals
+          cp /tmp/sync-out/archive-adjudications.json proposals/adjudications.json
+          cp /tmp/sync-out/pending.json proposals/pending.json
+          git add proposals/
+          git diff --cached --quiet || git commit -m "adjudication-sync: sync rulings from main $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          git push origin archive
