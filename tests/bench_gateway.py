@@ -40,7 +40,9 @@ def main():
     workers = int(sys.argv[1]) if len(sys.argv) > 1 else 32
     n = int(sys.argv[2]) if len(sys.argv) > 2 else 16000
     tmp = tempfile.mkdtemp(prefix="ath-bench-")
-    env = dict(os.environ, ATH_DATA_DIR=tmp)
+    # R1 整改(2026-12-02): P3 后网关默认不播种, bench 显式开播种开关,
+    # 与 tests/test_ath_gateway.py 同口径, 干净环境可直接运行
+    env = dict(os.environ, ATH_DATA_DIR=tmp, ATH_SEED_DEMO="1")
     p = subprocess.Popen([sys.executable, GW, str(PORT)], env=env,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:

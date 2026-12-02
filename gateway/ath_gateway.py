@@ -9,6 +9,7 @@ ATH 智能体可信握手协议网关 · 云端中枢接入件 v0.1
 """
 import json, hmac, hashlib, secrets, time, os, sys, threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any, Optional
 
 try:
     import did_oan  # 工物所 OpenAgenet did:oan 适配层 (同目录)
@@ -42,7 +43,7 @@ PREAUTH_TTL = int(os.environ.get("ATH_PREAUTH_TTL", "86400"))
 TRUST_PROXY = os.environ.get("ATH_TRUST_PROXY", "0") == "1"
 
 
-def client_ip(handler):
+def client_ip(handler: "BaseHTTPRequestHandler") -> str:
     """P4 整改: 信任代理时按 X-Forwarded-For 取真实来源(最右跳), 默认不信任代理头。"""
     if TRUST_PROXY:
         xff = handler.headers.get("X-Forwarded-For", "")
@@ -51,7 +52,7 @@ def client_ip(handler):
     return handler.client_address[0]
 
 
-def load_json(path, default):
+def load_json(path: str, default: Any) -> Any:
     try:
         with open(path, "r", encoding="utf-8") as f:
             return json.load(f)
@@ -59,7 +60,7 @@ def load_json(path, default):
         return default
 
 
-def save_json(path, obj):
+def save_json(path: str, obj: Any) -> None:
     # P9 整改: 唯一临时文件名, 防并发写同一 .tmp 交错损坏
     tmp = path + "." + secrets.token_hex(4) + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
@@ -68,97 +69,37 @@ def save_json(path, obj):
     os.chmod(path, 0o600)  # P4 整改: 凭据文件受限权限
 
 
-AUDIT_LOCK = threading.Lock()
+# R9 整改(2026-12-02): 审计账本哈希链拆分至 gateway/audit_ledger.py,
+# 本文件保留薄包装, 调用点口径不变 (audit(event, **kw) 默认写 AUDIT_FILE)。
+try:
+    import audit_ledger  # 同目录模块 (与 did_oan 同模式)
+except ImportError:  # 兜底: 直接以脚本运行时
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import audit_ledger
 
-# P6 整改(2026-12-01): 审计账本哈希链——每条记录含 prev(前条哈希)与 hash(本条哈希),
-# hash = SHA-256(canonical(prev + 记录体)), 篡改任意历史记录即可验证发现。
-GENESIS_HASH = "0" * 64
-_last_hash = GENESIS_HASH
+# R9 整改(2026-12-02): 审计账本哈希链拆分至 gateway/audit_ledger.py,
+# 本文件保留薄包装, 调用点口径不变 (audit(event, **kw) 默认写 AUDIT_FILE);
+# 混合格式账本链尾恢复改进(正反合评审 R3)已并入 audit_ledger._load_last_hash。
+try:
+    import audit_ledger  # 同目录模块 (与 did_oan 同模式)
+except ImportError:  # 兜底: 直接以脚本运行时
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import audit_ledger
 
-
-def _load_last_hash():
-    """启动时从既有账本恢复链尾; 旧格式(无 hash 字段)记录视为链前历史。
-    R3 整改(2026-12-02): 以最后一条带 hash 的记录恢复链尾——
-    旧格式记录位于账本尾部时不再退回创世值, 避免混合格式账本新链与既有链断裂。"""
-    try:
-        with open(AUDIT_FILE, "r", encoding="utf-8") as f:
-            last = None
-            for line in f:
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    rec = json.loads(line)
-                except Exception:
-                    continue
-                if rec.get("hash"):
-                    last = rec["hash"]
-        if last:
-            return last
-    except Exception:
-        pass
-    return GENESIS_HASH
-
-
-_last_hash = _load_last_hash()
-
-
-def _chain_hash(rec: dict) -> str:
-    body = json.dumps(rec, ensure_ascii=False, sort_keys=True)
-    return hashlib.sha256(body.encode()).hexdigest()
+audit_ledger.init_chain(AUDIT_FILE)
+GENESIS_HASH = audit_ledger.GENESIS_HASH
 
 
 def audit(event, **kw):
-    global _last_hash
-    rec = {"ts": int(time.time()), "event": event}
-    rec.update(kw)
-    with AUDIT_LOCK:  # P2 修复: 审计追加加锁, 防并发交错写
-        rec["prev"] = _last_hash  # P6 整改: 链上追加
-        rec["hash"] = _chain_hash(rec)
-        _last_hash = rec["hash"]
-        with open(AUDIT_FILE, "a", encoding="utf-8") as f:
-            f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+    return audit_ledger.audit(AUDIT_FILE, event, **kw)
 
 
 def verify_audit_chain(path=None):
-    """P6 整改: 离线重放账本逐条验链。返回 (是否完整, 已验条数, 失败行号或 None)。
-    旧格式记录(无 hash 字段)视为链前历史, 不参与验链。"""
-    path = path or AUDIT_FILE
-    prev = GENESIS_HASH
-    n = 0
-    with open(path, "r", encoding="utf-8") as f:
-        for lineno, line in enumerate(f, 1):
-            line = line.strip()
-            if not line:
-                continue
-            rec = json.loads(line)
-            if "hash" not in rec:  # 旧格式: 链前历史
-                continue
-            stored = rec.pop("hash")
-            if rec.get("prev") != prev or stored != _chain_hash(rec):
-                return False, n, lineno
-            prev = stored
-            n += 1
-    return True, n, None
+    return audit_ledger.verify_audit_chain(path or AUDIT_FILE)
 
 
 def audit_tail(path=None):
-    """N4 整改(2026-12-01): 导出账本链尾值, 供定期对外公布或接时间戳锚(TSA)。
-    返回 (链尾hash, 已链记录数); 无 hash 格式记录时链尾为创世值。"""
-    path = path or AUDIT_FILE
-    prev = GENESIS_HASH
-    n = 0
-    with open(path, "r", encoding="utf-8") as f:
-        for line in f:
-            line = line.strip()
-            if not line:
-                continue
-            rec = json.loads(line)
-            if "hash" not in rec:
-                continue
-            prev = rec["hash"]
-            n += 1
-    return prev, n
+    return audit_ledger.audit_tail(path or AUDIT_FILE)
 
 
 KEYS = load_json(KEYS_FILE, None)
@@ -194,7 +135,7 @@ class State:
     rate = {}         # P2 修复: ip -> [window_start, count], 端点限流
 
 
-def _load_revoked():
+def _load_revoked() -> set:
     """ATH 2.0 对照项(2026-12-01): 吊销名单账本重放。
     启动时重放审计账本, 从 token_revoked 事件恢复吊销名单——重启后吊销状态不丢,
     无需人工确认。旧格式记录(无 hash 字段)同样参与重放; 吊销为单调操作, 无需回滚。"""
@@ -226,7 +167,7 @@ REVOKED_RESTORED = _load_revoked()
 STATE_LOCK = threading.Lock()  # P2 修复: 状态表并发访问加锁
 
 
-def gc_state(now=None):
+def gc_state(now: Optional[int] = None) -> None:
     """P2 修复: 过期状态清理。每次进入 POST 入口调用, 清理超时握手/授权/nonce。"""
     now = now or int(time.time())
     with STATE_LOCK:
@@ -248,7 +189,7 @@ RATE_LIMIT = int(os.environ.get("ATH_RATE_LIMIT", "120"))  # 每 IP 每窗口(60
 RATE_WINDOW = 60
 
 
-def rate_allow(ip):
+def rate_allow(ip: str) -> tuple:
     """P2 修复: 每 IP 固定窗口限流, 超限返回 False。
     R1 整改(2026-12-02): 超限拒绝若逐请求写审计, 攻击者打满限流仍可刷账本膨胀磁盘——
     每 IP 每窗口仅首条超限写 rate_limited 审计, 后续静默拒绝。
@@ -276,7 +217,7 @@ def b64url(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).decode().rstrip("=")
 
 
-def issue_token(agent_did, user_id, scopes):
+def issue_token(agent_did: str, user_id: str, scopes: list) -> str:
     payload = {
         "agent_did": agent_did, "user_id": user_id, "scopes": scopes,
         "iat": int(time.time()), "exp": int(time.time()) + TOKEN_TTL,
@@ -286,7 +227,7 @@ def issue_token(agent_did, user_id, scopes):
     return "ath_" + body + "." + sign(body)
 
 
-def verify_token(token):
+def verify_token(token: Optional[str]) -> tuple:
     if not token.startswith("ath_"):
         return None, "malformed"
     try:
@@ -309,17 +250,17 @@ def verify_token(token):
     return payload, None
 
 
-def intersect(requested, user_consented, policy=SERVICE_POLICY):
+def intersect(requested: list, user_consented: list, policy: dict = SERVICE_POLICY) -> list:
     return sorted(set(requested) & set(user_consented) & set(policy))
 
 
 class Handler(BaseHTTPRequestHandler):
     server_version = "ATH-Gateway/0.1"
 
-    def log_message(self, fmt, *args):
+    def log_message(self, fmt: str, *args: Any) -> None:
         pass  # 审计走账本, 不刷 stderr
 
-    def _send(self, code, obj):
+    def _send(self, code: int, obj: dict) -> None:
         body = json.dumps(obj, ensure_ascii=False).encode()
         self.send_response(code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -327,18 +268,18 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _body(self):
+    def _body(self) -> dict:
         n = int(self.headers.get("Content-Length") or 0)
         if n <= 0 or n > 65536:
             return {}
         return json.loads(self.rfile.read(n) or b"{}")
 
-    def _auth_bearer(self):
+    def _auth_bearer(self) -> str:
         h = self.headers.get("Authorization", "")
         return h[7:] if h.startswith("Bearer ") else None
 
     # ---------- GET ----------
-    def do_GET(self):
+    def do_GET(self) -> None:
         # M4 整改 (2026-12-02): GET 路径统一异常兜底, 畸形输入返回 400 而非断连/500
         try:
             self._do_get_impl()
@@ -349,7 +290,7 @@ class Handler(BaseHTTPRequestHandler):
             except Exception:
                 pass
 
-    def _do_get_impl(self):
+    def _do_get_impl(self) -> None:
         # P9 整改(2026-12-02): GET 端点同样限流——发现端点每请求写一条审计,
         # 不限流即可匿名刷账本膨胀磁盘; /health 豁免供探活
         if self.path != "/health":
@@ -410,7 +351,7 @@ class Handler(BaseHTTPRequestHandler):
         return self._send(404, {"error": "not_found"})
 
     # ---------- POST ----------
-    def do_POST(self):
+    def do_POST(self) -> None:
         gc_state()  # P2 修复: 过期状态清理
         allowed, audit_flag = rate_allow(client_ip(self))  # P2 修复: 端点限流
         if not allowed:
@@ -665,7 +606,7 @@ class Handler(BaseHTTPRequestHandler):
         return self._send(404, {"error": "not_found"})
 
 
-def seed_default_agent():
+def seed_default_agent() -> None:
     if os.environ.get("ATH_SEED_DEMO", "0") != "1":  # P3 整改: 默认不播种, 仅显式置 1 时播种示例接入方
         return
     if AGENTS:
