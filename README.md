@@ -18,6 +18,10 @@
 | [docs/演示接入指南.md](docs/演示接入指南.md) | 内置只读演示凭证，从公网真实走通注册→握手→授权→令牌全流程 |
 | [docs/DSH智能体接入指南.md](docs/DSH智能体接入指南.md) | DeepSeek Harness（DSH）经官方 MCP 客户端桥接入本网关：athsdk MCP 服务实测 9/9，配置样例与环境变量 |
 | [docs/九问智能体接入指南.md](docs/九问智能体接入指南.md) | 九问（openJiuwen）经 JiuwenSwarm MCP 通道接入本网关：athsdk MCP 服务实测 8/8，配置样例与版本注意 |
+| [docs/A2A标准接入指南.md](docs/A2A标准接入指南.md) | 标准 A2A v1.0 客户端接入：卡片发现、message/send 建任务、tasks/get 查询，2026-12-02 公网端到端实测闭环 |
+| [docs/MCP服务端部署说明.md](docs/MCP服务端部署说明.md) | athsdk MCP 服务端部署：stdio 与 streamable-http :9131 两种形态、环境变量、工具清单与集成矩阵 |
+| [docs/客户端与平台配置样例.md](docs/客户端与平台配置样例.md) | Claude Desktop/Code、Cursor、Windsurf、Zed、Continue、ChatGPT、Dify、Coze、百炼、千帆等客户端与平台的 MCP 配置样例 |
+| [docs/接入排错速查.md](docs/接入排错速查.md) | 401/403/409/503 等设计内拒绝路径速查：现象→原因→处置，含 A2A 通道报文错误与通用排查顺序 |
 | [docs/协议规范.md](docs/协议规范.md) | ATH 协议规范 v0.1 草案：端点清单、消息格式、scope、九步授权流程、错误码对照、安全模型与兼容性声明 |
 | [docs/宗源体系协议溯源提炼.md](docs/宗源体系协议溯源提炼.md) | 宗源体系协议溯源对照参考：三份登记册、七大协议族与网关可借鉴模式（仅对照参考，不构成依赖） |
 | [docs/治理闭环提炼.md](docs/治理闭环提炼.md) | 治理闭环对照参考：任务清单、absent/drift 偏差口径与偏差入闭环模式（仅对照参考，不构成依赖） |
