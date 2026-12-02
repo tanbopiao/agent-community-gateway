@@ -68,7 +68,7 @@ def main():
 
         # T1 发现端点
         s, r = call("GET", "/.well-known/ath.json")
-        check("T1 发现端点可访问", s == 200 and r.get("ath_version") == "0.1", f"status={s}")
+        check("T1 发现端点可访问", s == 200 and r.get("ath_version") == "0.2", f"status={s}")
         # T2 健康检查
         s, r = call("GET", "/health")
         check("T2 健康检查", s == 200 and r.get("ok") is True, f"status={s}")
@@ -104,11 +104,9 @@ def main():
         _, r3 = call("POST", "/ath/handshake/init", {"client_did": did, "nonce": nonce_a3})
         call("POST", "/ath/handshake/verify", {"hs_id": r3["hs_id"], "client_id": cid,
              "proof": _h.new(sec.encode(), r3["nonce"].encode(), _hl.sha256).hexdigest()})
-        server_secret = json.load(open(os.path.join(tmp, "keys.json")))["server_secret"].encode()
-        # K1 整改: 预授权签名改用目的派生密钥 (与网关 derive_key 同口径)
-        preauth_key = _h.new(server_secret, b"ath-key:preauth", _hl.sha256).digest()
+        preauth_secret = json.load(open(os.path.join(tmp, "keys.json")))["preauth_secret"].encode()  # 评审硬伤④: 预授权密钥分立
         pre_issued = int(time.time())
-        pre = _h.new(preauth_key, ("preauth:" + did + ":u1:" + str(pre_issued) + ":a2a:discover,a2a:tasks:read").encode(), _hl.sha256).hexdigest()
+        pre = _h.new(preauth_secret, ("preauth:" + did + ":u1:" + str(pre_issued) + ":a2a:discover,a2a:tasks:read").encode(), _hl.sha256).hexdigest()
         s, r = call("POST", "/ath/auth/request", {"hs_id": r3["hs_id"], "client_id": cid,
                     "scopes": ["a2a:discover", "a2a:tasks:read"], "user_id": "u1",
                     "pre_authorization": pre, "pre_issued_at": pre_issued})
@@ -334,28 +332,27 @@ def main():
         t1.start(); t2.start(); t1.join(); t2.join()
         check("T26 并发重复验证仅一次通过", sorted(statuses6) == [200, 401], f"statuses={statuses6}")
         # T27 过期预授权拒绝 (fail-closed)
-        server_secret2 = json.load(open(os.path.join(tmp + "-2", "keys.json")))["server_secret"].encode()
-        preauth_key2 = _h.new(server_secret2, b"ath-key:preauth", _hl.sha256).digest()  # K1: 派生密钥
+        preauth_secret2 = json.load(open(os.path.join(tmp + "-2", "keys.json")))["preauth_secret"].encode()  # 评审硬伤④: 预授权密钥分立
         nonce_a7 = secrets.token_hex(16)
         _, r7 = call2("POST", "/ath/handshake/init", {"client_did": new_did, "nonce": nonce_a7})
         call2("POST", "/ath/handshake/verify", {"hs_id": r7["hs_id"], "client_id": new_cid,
              "proof": _h.new(new_sec.encode(), r7["nonce"].encode(), _hl.sha256).hexdigest()})
         issued_old = int(time.time()) - 2 * 86400
-        pre_old = _h.new(preauth_key2, ("preauth:" + new_did + ":u7:" + str(issued_old) + ":a2a:discover").encode(), _hl.sha256).hexdigest()
+        pre_old = _h.new(preauth_secret2, ("preauth:" + new_did + ":u7:" + str(issued_old) + ":a2a:discover").encode(), _hl.sha256).hexdigest()
         s, r = call2("POST", "/ath/auth/request", {"hs_id": r7["hs_id"], "client_id": new_cid,
                     "scopes": ["a2a:discover"], "user_id": "u7",
                     "pre_authorization": pre_old, "pre_issued_at": issued_old})
         check("T27 过期预授权拒绝", s == 401 and r.get("error") == "pre_authorization_expired",
               f"status={s} err={r.get('error')}")
         # T28 预授权缺 pre_issued_at 拒绝
-        pre_nots = _h.new(preauth_key2, ("preauth:" + new_did + ":u8:x").encode(), _hl.sha256).hexdigest()
+        pre_nots = _h.new(preauth_secret2, ("preauth:" + new_did + ":u8:x").encode(), _hl.sha256).hexdigest()
         s, r = call2("POST", "/ath/auth/request", {"hs_id": r7["hs_id"], "client_id": new_cid,
                     "scopes": ["a2a:discover"], "user_id": "u8", "pre_authorization": pre_nots})
         check("T28 预授权缺签发时间拒绝", s == 400 and r.get("error") == "invalid_pre_authorization",
               f"status={s} err={r.get('error')}")
         # T29 有效预授权受理并直接出令牌
         issued_now = int(time.time())
-        pre_ok = _h.new(preauth_key2, ("preauth:" + new_did + ":u9:" + str(issued_now) + ":a2a:discover,a2a:tasks:write").encode(), _hl.sha256).hexdigest()
+        pre_ok = _h.new(preauth_secret2, ("preauth:" + new_did + ":u9:" + str(issued_now) + ":a2a:discover,a2a:tasks:write").encode(), _hl.sha256).hexdigest()
         nonce_a8 = secrets.token_hex(16)
         _, r8 = call2("POST", "/ath/handshake/init", {"client_did": new_did, "nonce": nonce_a8})
         call2("POST", "/ath/handshake/verify", {"hs_id": r8["hs_id"], "client_id": new_cid,
@@ -716,12 +713,18 @@ def main():
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
         now39 = int(time.time())
-        mod.State.rate["1.2.3.4"] = [now39 - mod.RATE_WINDOW - 1, 5]
-        mod.State.rate["5.6.7.8"] = [now39, 1]
+        # 评审硬伤②修复: 状态外置 SQLite, 清理口径改为校验库内过期行
+        _c = mod.STORE._conn
+        with mod.STORE._lock:
+            _c.execute("INSERT INTO rate_events VALUES ('1.2.3.4', ?)",
+                       (now39 - mod.RATE_WINDOW - 1,))
+            _c.execute("INSERT INTO rate_events VALUES ('5.6.7.8', ?)", (now39,))
+            _c.commit()
         mod.gc_state()
+        _rows = set(r[0] for r in _c.execute("SELECT ip FROM rate_events").fetchall())
         check("T39 限流窗口过期清理",
-              "1.2.3.4" not in mod.State.rate and "5.6.7.8" in mod.State.rate,
-              f"rate_keys={sorted(mod.State.rate)}")
+              "1.2.3.4" not in _rows and "5.6.7.8" in _rows,
+              f"rate_ips={sorted(_rows)}")
     finally:
         if _env_bak is None:
             os.environ.pop("ATH_DATA_DIR", None)
