@@ -35,6 +35,7 @@
 | [tools/stress_operator.py](tools/stress_operator.py) | 压测算子：selftest 判定线 → L1 吞吐基线 → L2 并发压测，配套 [constraint-runtime](https://github.com/tanbopiao/constraint-runtime) 使用（`--src` 指向其检出目录的 `src/`） |
 | [connector/ath-connector/](connector/ath-connector/) | 社区集成 · ATH 连接器：智能体侧接入网关的客户端封装，九步握手＋A2A v1.0 便捷通道，纯标准库（[SKILL.md](connector/ath-connector/SKILL.md) 为智能体使用说明） |
 | [skills/github-avatar/](skills/github-avatar/SKILL.md) | 社区技能 · GitHub 自动化分身：个人名下仓库的全流程自主代管（建仓发布、发布即配套、例行维护、限流应对），含自主执行边界、确认边界与安全红线（[SKILL.md](skills/github-avatar/SKILL.md)） |
+| [skills/ath-gateway/](skills/ath-gateway/SKILL.md) | 社区技能 · ATH 网关接入包：把网关接入封装为 MCP 服务（athsdk mcp_server 四工具）与 Python 连接器两条路径，含凭证获取、安全红线与已验证状态（[SKILL.md](skills/ath-gateway/SKILL.md)） |
 | [tools/ath_selfcheck.py](tools/ath_selfcheck.py) | ATH 1.0 自助对齐工具：对任意网关一键自测（发现文档/注册/握手/授权确认/令牌吊销，含 8 项负例），输出 JSON 明细与自包含 HTML 报告页；报告样例见 [docs/自助对齐报告 20261202.md](docs/自助对齐报告%2020261202.md) |
 | [examples/ath_gateway_client.py](examples/ath_gateway_client.py) | 网关对接示例客户端：真实 HTTP 全流程（发现→注册→九步握手→授权→确认→令牌→受保护访问→吊销），内置确认环节两条设计内路径（503 未配置确认通道 / 403 待确认凭证）的处理指引；用法见 [examples/README.md](examples/README.md) |
 | [zifu/](zifu/README.md) | 紫府 · 可审计记忆机（中枢记忆层组件）：事件流只追加、快照带指纹、可核验回放、四级 scope、跨会话接续；与网关审计账本构成可审计闭环。核心纯标准库，AGPL-3.0 双许可（内部自用部署） |
