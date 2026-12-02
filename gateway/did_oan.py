@@ -12,7 +12,7 @@ did:oan 方法适配层 v0.1 —— 工物所 OpenAgenet 身份网络线接入�
 - 语义码: routing-code 前 2 位推断主体类型 AG/SK/MC/TL/IN/OR/DV (对齐 oan-did-resolver)
 - 已知上游口径漂移: oan-did-resolver 仓库用 [A-Z0-9]{4} 路由码, 与规范/SDK 的 5 位 base58 不一致,
   本适配以规范+SDK 为准, 并在解析时兼容大写路由码归一化
-- 解析: 本地文档优先, 其次官方端点(可配置), 网络失败降级为语法级可信(不阻断握手, 审计留痕)
+- 解析: 本地文档优先, 其次官方端点(可配置), 网络失败降级为语法级可信(不阻断握手; 降级事件由调用方审计留痕, 可设 ATH_DID_OAN_REQUIRE_RESOLVE=1 强制在线解析)
 """
 import json
 import os
