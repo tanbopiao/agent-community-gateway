@@ -7,7 +7,7 @@
 
 用法：
     python3 tools/run_self_conformance.py --suite-dir /path/to/ath-conformance-suite
-    python3 tools/run_self_conformance.py            # 套件缺省时自动浅克隆公开仓
+    python3 tools/run_self_conformance.py            # 套件缺省时按锁定版本克隆检出公开仓
 
 退出码：套件全部通过为 0，任一失败为 1（与套件口径一致）。
 """
@@ -26,6 +26,11 @@ import urllib.request
 _HERE = os.path.dirname(os.path.abspath(__file__))
 GATEWAY = os.path.join(_HERE, "..", "gateway", "ath_gateway.py")
 SUITE_REPO = "https://github.com/tanbopiao/ath-conformance-suite.git"
+# 锁定套件版本：套件漂移不再自动进自证关，升级须显式更新此 SHA。
+# 当前锁定 a6075b2（令牌颁发携带客户端绑定证明，对齐网关 P7 整改），本地实测 13/13 全过。
+# 环境变量 SUITE_REF 可覆盖默认值，与工作流 env.SUITE_REF 同源，避免双处分叉。
+SUITE_REF = os.environ.get(
+    "SUITE_REF", "a6075b29600cfc7282ac300515ebe7d77f874fef")
 
 
 def wait_ready(url, proc, timeout=15):
@@ -59,7 +64,7 @@ def register_agent(base, reg_secret):
 
 def main():
     ap = argparse.ArgumentParser(description="ATH 网关自证关（一致性套件接入）")
-    ap.add_argument("--suite-dir", help="一致性套件目录；缺省时自动浅克隆公开仓")
+    ap.add_argument("--suite-dir", help="一致性套件目录；缺省时按锁定版本克隆检出公开仓")
     ap.add_argument("--port", type=int, default=9130)
     ap.add_argument("--base-url", help="被测网关基址；缺省 http://127.0.0.1:<port>")
     args = ap.parse_args()
@@ -68,7 +73,9 @@ def main():
     if not suite_dir:
         suite_dir = os.path.join(tempfile.mkdtemp(prefix="ath-suite-"),
                                  "ath-conformance-suite")
-        subprocess.run(["git", "clone", "--depth", "1", SUITE_REPO, suite_dir],
+        subprocess.run(["git", "clone", "--quiet", SUITE_REPO, suite_dir],
+                       check=True)
+        subprocess.run(["git", "-C", suite_dir, "checkout", "--quiet", SUITE_REF],
                        check=True)
     runner = os.path.join(suite_dir, "ath_conformance", "runner.py")
     if not os.path.isfile(runner):
