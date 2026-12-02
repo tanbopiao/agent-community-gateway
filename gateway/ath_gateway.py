@@ -48,12 +48,26 @@ except ImportError:
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import ed25519_fast
 
+# 三值真值状态编码接入 (2026-12-03): kernel/trival.py 中性版校验器,
+# 纯标准库; kernel/ 与 gateway/ 同级, 经命名包路径导入, 缺失时真值上报端点降级 503
+try:
+    _KERNEL_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                               "..", "kernel")
+    _KERNEL_DIR = os.path.abspath(_KERNEL_DIR)
+    if os.path.isdir(_KERNEL_DIR) and _KERNEL_DIR not in sys.path:
+        sys.path.insert(0, _KERNEL_DIR)
+    import trival  # noqa: E402
+except ImportError:  # pragma: no cover
+    trival = None
+
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.environ.get("ATH_DATA_DIR") or os.path.join(BASE_DIR, "data")
 os.makedirs(DATA_DIR, exist_ok=True)
 KEYS_FILE = os.path.join(DATA_DIR, "keys.json")
 AGENTS_FILE = os.path.join(DATA_DIR, "agents.json")
 AUDIT_FILE = os.path.join(DATA_DIR, "audit.jsonl")
+TRUTH_LEDGER_FILE = os.path.join(DATA_DIR, "truth_ledger.jsonl")
+_TRUTH_LOCK = threading.Lock()
 
 GATEWAY_DID = os.environ.get("ATH_GATEWAY_DID", "did:ath:hub-local")
 GATEWAY_ID = os.environ.get("ATH_GATEWAY_ID", "ath-gateway.example.org")
@@ -917,6 +931,60 @@ class Handler(BaseHTTPRequestHandler):
             STORE.revoked_add(payload["jti"])  # A7 整改: 吊销时刻随行落库, 供 gc 有界清理
             audit("token_revoked", jti=payload["jti"], agent=payload["agent_did"])
             return self._send(200, {"ok": True})
+
+        if self.path == "/ath/protected/truth:report":
+            # 三值真值状态编码接入 (2026-12-03, 宗源令): 真值上报受理口——
+            # 条目经 trival 七条校验, 合格追加真值账本 (只增不覆盖),
+            # 位阶冲突条目受理但标记须人工审批; 漂移/硬判一律拒绝
+            token = self._auth_bearer()
+            payload, err = verify_token(token) if token else (None, "missing")
+            if err:
+                audit("truth_report_denied", reason=err)
+                return self._send(401, {"error": "unauthorized", "detail": err})
+            if "truth:report" not in payload.get("scopes", []):
+                audit("truth_report_scope_denied", agent=payload.get("agent_did"))
+                return self._send(403, {"error": "forbidden",
+                                        "detail": "scope_not_granted"})
+            if trival is None:  # pragma: no cover
+                return self._send(503, {"error": "truth_validator_unavailable"})
+            if isinstance(req.get("entries"), list):
+                entries = req["entries"]
+            elif "可信状态" in req:
+                entries = [req]  # 单条直传兼容
+            else:
+                entries = None
+            if not entries or not all(isinstance(e, dict) for e in entries):
+                audit("truth_report_bad_body", agent=payload.get("agent_did"))
+                return self._send(400, {"error": "bad_request",
+                                        "detail": "entries must be a list of objects"})
+            problems = trival.validate_entries(entries)
+            hard = [p for p in problems if "位阶冲突" not in p]
+            if hard:
+                audit("truth_report_rejected", agent=payload.get("agent_did"),
+                      problems=hard[:5])
+                return self._send(422, {"error": "validation_failed",
+                                        "problems": problems})
+            accepted = []
+            with _TRUTH_LOCK:
+                with open(TRUTH_LEDGER_FILE, "a", encoding="utf-8") as f:
+                    for e in entries:
+                        rec = dict(e)
+                        rec.setdefault("标识", "TRIV-" + hashlib.sha256(
+                            json.dumps(rec, sort_keys=True,
+                                       ensure_ascii=False).encode("utf-8")
+                        ).hexdigest()[:8])
+                        rec.setdefault("受理时间", time.strftime(
+                            "%Y-%m-%dT%H:%M:%S+08:00"))
+                        rec["上报方"] = payload.get("agent_did")
+                        f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+                        accepted.append(rec["标识"])
+            conflicts = [p for p in problems if "位阶冲突" in p]
+            audit("truth_report_accepted", agent=payload.get("agent_did"),
+                  count=len(accepted), conflicts=len(conflicts))
+            return self._send(200, {"ok": True, "受理": len(accepted),
+                                    "标识": accepted,
+                                    "须人工审批": bool(conflicts),
+                                    "位阶冲突": conflicts})
 
         return self._send(404, {"error": "not_found"})
 
