@@ -38,13 +38,14 @@ jobs:
           mkdir -p /tmp/evolve-out
           cp -r archive /tmp/evolve-out/ 2>/dev/null || true
           cp -r proposals /tmp/evolve-out/ 2>/dev/null || true
+          # 先清掉内核生成的未跟踪文件再切分支，避免与归档分支同名文件撞车（12-02 连挂 11 次根因）
+          rm -rf archive proposals
           if git rev-parse --verify origin/archive >/dev/null 2>&1; then
             git checkout -b archive origin/archive
           else
             git checkout --orphan archive
             git rm -rf . || true
           fi
-          rm -rf archive proposals
           cp -r /tmp/evolve-out/archive . 2>/dev/null || true
           cp -r /tmp/evolve-out/proposals . 2>/dev/null || true
           git add archive/ proposals/ 2>/dev/null || true
