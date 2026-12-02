@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""ATH 网关功能测试套件 v1.6 —— 63 项核对题（评审锚点规范口径：客观项逐项附证据）
+"""ATH 网关功能测试套件 v1.7 —— 68 项核对题（评审锚点规范口径：客观项逐项附证据）
 
 用法: python3 tests/test_ath_gateway.py
-输出: 每项 PASS/FAIL 与证据行, 末尾汇总 63/63 或列出失败项。
+输出: 每项 PASS/FAIL 与证据行, 末尾汇总 68/68 或列出失败项。
 """
 import json, os, subprocess, sys, time, urllib.request, secrets, tempfile, shutil, threading, hashlib
 
@@ -417,6 +417,11 @@ def main():
                      "proof": _h.new(new_sec.encode(), r11["nonce"].encode(), _hl.sha256).hexdigest()})
         check("T62b 吊销后握手拒绝", s == 401 and r.get("error") == "agent_revoked",
               f"status={s} err={r.get('error')}")
+        # T68 A2 整改核验 (2026-12-02, 深扫): 接入方吊销即时失效存量令牌——
+        # 吊销前颁发的未过期令牌访问受保护端点即拒, 不再有 1 小时剩余有效期窗口
+        s, r = call2("GET", "/ath/protected/a2a:discover", token=token10)
+        check("T68 吊销后存量令牌即时失效", s == 401 and r.get("detail") == "agent_revoked",
+              f"status={s} detail={r.get('detail')}")
         # T62c 吊销入账, 重启重放不丢 (同数据目录重启后仍拒绝)
         p2.terminate(); p2.wait(timeout=5)
         p2 = subprocess.Popen([sys.executable, GW, str(PORT2)], env=env2,
@@ -435,6 +440,97 @@ def main():
     finally:
         p2.terminate()
         shutil.rmtree(tmp + "-2", ignore_errors=True)
+
+    # 第五实例: A1 整改核验 (2026-12-02, 深扫)——账本轮转+重启后吊销状态跨段重放
+    tmp69 = tempfile.mkdtemp(prefix="ath-t69-")
+    PORT69 = 19134
+    BASE69 = f"http://127.0.0.1:{PORT69}"
+    env69 = dict(os.environ, ATH_DATA_DIR=tmp69,
+                 ATH_REGISTRATION_SECRET="reg-secret-for-test",
+                 ATH_USER_CONFIRM_SECRET="confirm-secret-for-test",
+                 ATH_AUDIT_MAX_BYTES="6000")
+    p69 = subprocess.Popen([sys.executable, GW, str(PORT69)], env=env69,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        def call69(method, path, body=None, token=None):
+            req = urllib.request.Request(BASE69 + path, method=method)
+            if token:
+                req.add_header("Authorization", "Bearer " + token)
+            data = json.dumps(body).encode() if body is not None else None
+            if data:
+                req.add_header("Content-Type", "application/json")
+            try:
+                with urllib.request.urlopen(req, data=data, timeout=10) as r:
+                    return r.status, json.loads(r.read())
+            except urllib.error.HTTPError as e:
+                return e.code, json.loads(e.read() or b"{}")
+        for _ in range(50):
+            try:
+                call69("GET", "/health"); break
+            except Exception:
+                time.sleep(0.2)
+        # 注册接入方并领取令牌
+        reg_at69 = int(time.time())
+        reg_proof69 = _h.new(b"reg-secret-for-test", ("register:rot-agent:" + str(reg_at69)).encode(), _hl.sha256).hexdigest()
+        s, r = call69("POST", "/ath/agents/register", {"name": "rot-agent", "registration_proof": reg_proof69,
+                      "registered_at": reg_at69, "scopes": ["a2a:discover"]})
+        cid69, sec69, did69 = r.get("client_id"), r.get("client_secret"), r.get("did")
+        nonce69 = secrets.token_hex(16)
+        _, r69 = call69("POST", "/ath/handshake/init", {"client_did": did69, "nonce": nonce69})
+        call69("POST", "/ath/handshake/verify", {"hs_id": r69["hs_id"], "client_id": cid69,
+               "proof": _h.new(sec69.encode(), r69["nonce"].encode(), _hl.sha256).hexdigest()})
+        _, r69a = call69("POST", "/ath/auth/request", {"hs_id": r69["hs_id"], "client_id": cid69,
+                        "scopes": ["a2a:discover"], "user_id": "uR"})
+        cp69 = _h.new(b"confirm-secret-for-test", ("confirm:" + r69a["request_id"] + ":uR").encode(), _hl.sha256).hexdigest()
+        call69("POST", "/ath/auth/confirm", {"request_id": r69a["request_id"], "approved": True,
+               "confirmation_proof": cp69})
+        pt69 = _h.new(sec69.encode(), ("token:" + r69a["request_id"]).encode(), _hl.sha256).hexdigest()
+        _, r69t = call69("POST", "/ath/token", {"request_id": r69a["request_id"],
+                        "client_id": cid69, "client_proof": pt69})
+        token69 = r69t.get("access_token")
+        # 吊销接入方 (吊销事件写入当前段)
+        call69("POST", "/ath/agents/revoke", {}, token=token69)
+        # 灌量触发账本轮转: 小批量逐步灌, 确保恰好一次轮转且吊销事件保留在上一代段 .1 中
+        # (K6 仅保留一代 .1, 多次轮转会覆盖上一代段, 跨代验证边界为一代)
+        rotated69 = False
+        led1 = os.path.join(tmp69, "audit.jsonl.1")
+        for _batch in range(40):
+            for _ in range(5):
+                call69("POST", "/ath/handshake/init", {"client_did": "did:ath:bad", "nonce": secrets.token_hex(16)})
+            if os.path.exists(led1):
+                seg_lines = open(led1, encoding="utf-8").read().splitlines()
+                # 上一代段须从创世起链且含吊销事件 (恰好一次轮转的窗口内)
+                if seg_lines and json.loads(seg_lines[0]).get("prev") == "0" * 64 \
+                        and any('"event": "agent_revoked"' in l for l in seg_lines):
+                    rotated69 = True
+                    break
+        # T70 A1b 跨段验链: 轮转后整链仍完整 (新段首条 prev 接旧段链尾, 单段验链不再误判裂)
+        v = subprocess.run([sys.executable, GW, "--verify-audit", os.path.join(tmp69, "audit.jsonl")],
+                           env=dict(os.environ, ATH_DATA_DIR=tmp69), capture_output=True, text=True)
+        vres = json.loads(v.stdout.strip())
+        check("T70 轮转后跨段验链完整", rotated69 and v.returncode == 0 and vres.get("intact") is True,
+              f"rotated={rotated69} intact={vres.get('intact')} verified={vres.get('verified')}")
+        # T69 A1a 同数据目录重启: 上一代段中的吊销事件重放恢复——
+        # 已吊销接入方重新握手被拒, 存量令牌同样不放行
+        p69.terminate(); p69.wait(timeout=5)
+        p69 = subprocess.Popen([sys.executable, GW, str(PORT69)], env=env69,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        for _ in range(50):
+            try:
+                call69("GET", "/health"); break
+            except Exception:
+                time.sleep(0.2)
+        nonce69b = secrets.token_hex(16)
+        _, r69b = call69("POST", "/ath/handshake/init", {"client_did": did69, "nonce": nonce69b})
+        s, r = call69("POST", "/ath/handshake/verify", {"hs_id": r69b["hs_id"], "client_id": cid69,
+                     "proof": _h.new(sec69.encode(), r69b["nonce"].encode(), _hl.sha256).hexdigest()})
+        s2, r2 = call69("GET", "/ath/protected/a2a:discover", token=token69)
+        check("T69 轮转+重启后吊销重放不丢",
+              s == 401 and r.get("error") == "agent_revoked" and s2 == 401 and r2.get("detail") == "agent_revoked",
+              f"handshake={s}/{r.get('error')} token={s2}/{r2.get('detail')}")
+    finally:
+        p69.terminate()
+        shutil.rmtree(tmp69, ignore_errors=True)
 
     # 第三实例: 信任代理 + 低限流阈值, 验证限流按 X-Forwarded-For 分桶
     PORT3 = 19132
@@ -732,6 +828,63 @@ def main():
               f"intact={vres.get('intact')} verified={vres.get('verified')} bad_line={vres.get('bad_line')}")
     finally:
         shutil.rmtree(tmp52, ignore_errors=True)
+
+    # T71 A5 整改核验 (2026-12-02, 深扫): 含坏行账本验链不中断 (与 R3 容错口径一致),
+    # 篡改 hash 记录仍可发现
+    tmp71 = tempfile.mkdtemp(prefix="ath-t71-")
+    try:
+        led71 = os.path.join(tmp71, "audit.jsonl")
+
+        def _mk_rec(event, prev):
+            rec = {"ts": int(time.time()), "event": event, "prev": prev}
+            rec["hash"] = hashlib.sha256(
+                json.dumps(rec, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+            return rec
+
+        r71a = _mk_rec("e1", "0" * 64)
+        r71b = _mk_rec("e2", r71a["hash"])
+        with open(led71, "w", encoding="utf-8") as f:
+            f.write(json.dumps(r71a, ensure_ascii=False) + "\n")
+            f.write("not-json-corrupted-line\n")  # 坏行
+            f.write(json.dumps(r71b, ensure_ascii=False) + "\n")
+        env71 = dict(os.environ, ATH_DATA_DIR=tmp71)
+        v = subprocess.run([sys.executable, GW, "--verify-audit", led71],
+                           env=env71, capture_output=True, text=True)
+        vres = json.loads(v.stdout.strip())
+        # 篡改最后一条记录的 event (hash 不再匹配), 仍应检出
+        lines71 = open(led71, encoding="utf-8").read().splitlines()
+        rec71 = json.loads(lines71[2])
+        rec71["event"] = "tampered"
+        lines71[2] = json.dumps(rec71, ensure_ascii=False)
+        led71b = led71 + ".tampered"
+        open(led71b, "w", encoding="utf-8").write("\n".join(lines71) + "\n")
+        v2 = subprocess.run([sys.executable, GW, "--verify-audit", led71b],
+                            env=env71, capture_output=True, text=True)
+        v2res = json.loads(v2.stdout.strip())
+        os.remove(led71b)
+        check("T71 含坏行账本验链容错且篡改可发现",
+              v.returncode == 0 and vres.get("intact") is True and vres.get("verified") == 2
+              and v2.returncode != 0 and v2res.get("intact") is False,
+              f"intact={vres.get('intact')} verified={vres.get('verified')} "
+              f"tampered_intact={v2res.get('intact')}")
+    finally:
+        shutil.rmtree(tmp71, ignore_errors=True)
+
+    # T72 A4 整改核验 (2026-12-02, 深扫): POST 未预期异常统一兜底 400, 不再无响应断连
+    tmp72 = tempfile.mkdtemp(prefix="ath-t72-")
+    p72 = start_server(env_extra={"ATH_DATA_DIR": tmp72,
+                                  "ATH_REGISTRATION_SECRET": "reg-secret-for-test"},
+                       data_dir=tmp72)
+    try:
+        reg_at72 = int(time.time())
+        proof72 = _h.new(b"reg-secret-for-test", ("register:scope5:" + str(reg_at72)).encode(), _hl.sha256).hexdigest()
+        s, r = call("POST", "/ath/agents/register", {"name": "scope5", "registration_proof": proof72,
+                    "registered_at": reg_at72, "scopes": 5})  # scopes 类型畸形 → intersect 抛 TypeError
+        check("T72 POST未预期异常兜底400", s == 400 and r.get("error") == "invalid_request",
+              f"status={s} err={r.get('error')}")
+    finally:
+        p72.terminate()
+        shutil.rmtree(tmp72, ignore_errors=True)
 
     ok = sum(1 for _, c, _ in results if c)
     print(f"\n== 汇总: {ok}/{len(results)} ==")
