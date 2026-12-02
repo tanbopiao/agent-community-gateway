@@ -13,7 +13,7 @@ l3_gateway.py · L3 实战对抗靶场预约网关 (阶段二灰度 v0.1)
     GET  /l3/score?booking_id=          得分单 (仅预约节点本人可取)
 - 审计: data/audit.jsonl；本机回环监听（L3_PORT，默认 9140），经反向代理对外，不开放原始端口
 """
-import json, os, time, uuid, threading, queue as _queue, hmac, hashlib
+import json, os, re, time, uuid, threading, queue as _queue, hmac, hashlib
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -216,6 +216,8 @@ class Handler(BaseHTTPRequestHandler):
             if not ok:
                 _audit("score_fetch_denied", booking_id=bid, node_id=node, reason=reason)
                 return self._json(403, {"error": reason})
+            if not re.match(r"^[A-Za-z0-9-]+$", bid):  # P6 整改: booking_id 白名单, 阻断路径穿越探测
+                return self._json(400, {"error": "booking_id 格式非法"})
             path = os.path.join(SCORES, bid + ".json")
             if not os.path.exists(path):
                 return self._json(404, {"error": "score not found"})
@@ -231,6 +233,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(404, {"error": "unknown endpoint"})
         try:
             length = int(self.headers.get("Content-Length", 0))
+            if length > 65536:  # P6 整改: 请求体上限 64KB, 与主网关对齐
+                return self._json(413, {"error": "request body too large"})
             body_bytes = self.rfile.read(length) or b"{}"
             body = json.loads(body_bytes)
         except Exception:
