@@ -23,6 +23,11 @@ WATCHLIST = os.path.join(ROOT, "kernel", "watchlist.json")
 ARCHIVE_DIR = os.path.join(ROOT, "archive")
 PROPOSALS_DIR = os.path.join(ROOT, "proposals")
 
+# 裁决册口径（2026-12-02）：proposals/adjudications.json 只增不覆盖，每条记
+# {fingerprint, repo, ruling, ruled_at, source}。读账合并视图：台账（pending.json）
+# 与裁决册取并集——指纹已裁或仓级已裁（该仓最新一条裁决非「重开观察」）的案子
+# 不再进候裁清单；重开观察须新增裁决册条目，不改写旧条目。
+
 # 思考核（天翼 Xing4.1-Preview，OpenAI 兼容接口；免费额度至 2026-12-30）
 XING41_BASE = "https://api-maas.teleai.com.cn/v1"
 XING41_MODEL = "Xing4.1-Preview"
@@ -218,10 +223,55 @@ def render_archive(results: list, since: datetime) -> str:
 
 
 def fingerprint(entry: dict) -> str:
-    """提案指纹：仓 + 建议动作，用于去重防重复提案。
-    同仓动态未改变建议动作时不重复提案（避免观察仓每小时新提交
-    导致指纹变化、近重复提案按小时累积的问题）。"""
-    return f"{entry['repo']}|{suggest_action(entry)}"
+    """提案指纹（分层，2026-12-02）：动作文案不进指纹，避免文案漂移导致重复。
+    观察类＝仓+「持续观察」；版本类＝仓+release tag（逐批 tag 一案，新版本
+    仍能作为新案子入账）；关键词类＝仓+命中 commit sha（逐批 sha 一案，
+    新架构提交仍能入账）。"""
+    repo = entry["repo"]
+    if entry["releases"]:
+        tags = "|".join(sorted(r["tag"] for r in entry["releases"]))
+        return f"{repo}|release:{tags}"
+    kw_shas = sorted(
+        c["sha"] for c in entry["commits"]
+        if any(k in c["message"].lower() for k in KEYWORDS))
+    if kw_shas:
+        return f"{repo}|kw:{','.join(kw_shas)}"
+    return f"{repo}|持续观察"
+
+
+def load_adjudications() -> dict:
+    """读裁决册（只增不覆盖）：返回 {fingerprints, repos}。
+    fingerprints＝已裁指纹集合；repos＝{仓: 最新裁决}，最新裁决为
+    「重开观察」视为该仓重新开放提案，其余裁决视为仓级已裁。"""
+    out = {"fingerprints": set(), "repos": {}}
+    path = os.path.join(PROPOSALS_DIR, "adjudications.json")
+    if not os.path.exists(path):
+        return out
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except Exception as e:
+        log(f"裁决册读取失败（{type(e).__name__}: {e}），按无裁决处理")
+        return out
+    for item in data if isinstance(data, list) else []:
+        if not isinstance(item, dict):
+            continue
+        if item.get("fingerprint"):
+            out["fingerprints"].add(item["fingerprint"])
+        repo = item.get("repo", "")
+        if repo:
+            prev = out["repos"].get(repo)
+            if prev is None or str(item.get("ruled_at", "")) >= str(prev.get("ruled_at", "")):
+                out["repos"][repo] = item
+    return out
+
+
+def is_ruled(repo: str, fp: str, ruled: dict) -> bool:
+    """合并视图判定：指纹已裁，或仓级最新裁决非「重开观察」。"""
+    if fp in ruled["fingerprints"]:
+        return True
+    latest = ruled["repos"].get(repo)
+    return bool(latest and latest.get("ruling") != "重开观察")
 
 
 def load_pending_fingerprints() -> set:
@@ -294,14 +344,19 @@ def render_proposal(entry: dict) -> str:
 
 
 def write_proposals(results: list) -> list:
-    """高价值判读 -> 候裁提案落盘（只增不覆盖，指纹去重）。返回新提案条目。"""
+    """高价值判读 -> 候裁提案落盘（只增不覆盖，指纹去重＋裁决册合并视图）。
+    返回新提案条目。"""
     os.makedirs(PROPOSALS_DIR, exist_ok=True)
     seen = load_pending_fingerprints()
+    ruled = load_adjudications()
     new_items = []
     for entry in sorted(results, key=lambda x: -x["score"]):
         if entry["score"] < 5:
             continue
         fp = fingerprint(entry)
+        if is_ruled(entry["repo"], fp, ruled):
+            log(f"提案跳过：{entry['repo']}（裁决册已裁，不进候裁清单）")
+            continue
         if fp in seen:
             log(f"提案去重跳过：{entry['repo']}（指纹已入台账）")
             continue
@@ -364,15 +419,19 @@ def main():
 
     # 判读 -> 候裁提案回流闭环：高价值判读自动成提案，候宗源当次令
     proposals = write_proposals(results)
+    ruled = load_adjudications()
+    ruled_total = len(ruled["fingerprints"]) + len(ruled["repos"])
 
     high = [r["repo"] for r in results if r["score"] >= 5]
     log(f"EXPLORE_OK 高价值候选（得分>=5）：{high if high else '无'}；"
-        f"新提案 {len(proposals)} 条（提交由工作流统一执行，落 archive 分支）")
+        f"新提案 {len(proposals)} 条；裁决册已裁 {ruled_total} 条"
+        f"（提交由工作流统一执行，落 archive 分支）")
     print(json.dumps({
         "status": "EXPLORE_OK",
         "archive": path,
         "high_value": high,
         "new_proposals": proposals,
+        "ruled_total": ruled_total,
         "repos": len(results),
     }, ensure_ascii=False))
 
