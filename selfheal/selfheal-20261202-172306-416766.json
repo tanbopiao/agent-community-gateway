@@ -1,0 +1,52 @@
+{
+ "ts": "2026-12-02T17:23:06+08:00",
+ "checks": [
+  {
+   "name": "json:kernel/watchlist.json",
+   "ok": true,
+   "detail": "可解析"
+  },
+  {
+   "name": "json:kernel/symbol_ledger.json",
+   "ok": true,
+   "detail": "可解析"
+  },
+  {
+   "name": "json:proposals/adjudications.json",
+   "ok": true,
+   "detail": "可解析"
+  },
+  {
+   "name": "tests",
+   "ok": true,
+   "detail": ".............................................                            [100%]"
+  },
+  {
+   "name": "selfcheck",
+   "ok": false,
+   "detail": [
+    "ath_selfcheck.py: error: the following arguments are required: --base-url"
+   ]
+  }
+ ],
+ "failures": [
+  {
+   "check": "selfcheck",
+   "kind": "selfcheck_failing",
+   "fixable": false,
+   "detail": [
+    "ath_selfcheck.py: error: the following arguments are required: --base-url"
+   ]
+  }
+ ],
+ "repaired": [],
+ "proposals": [
+  {
+   "target": "selfcheck",
+   "kind": "selfcheck_failing",
+   "reason": [
+    "ath_selfcheck.py: error: the following arguments are required: --base-url"
+   ]
+  }
+ ]
+}
