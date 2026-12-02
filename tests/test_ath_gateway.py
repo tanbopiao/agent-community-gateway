@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""ATH 网关功能测试套件 v1.7 —— 68 项核对题（评审锚点规范口径：客观项逐项附证据）
+"""ATH 网关功能测试套件 v1.8 —— 72 项核对题（评审锚点规范口径：客观项逐项附证据）
 
 用法: python3 tests/test_ath_gateway.py
-输出: 每项 PASS/FAIL 与证据行, 末尾汇总 68/68 或列出失败项。
+输出: 每项 PASS/FAIL 与证据行, 末尾汇总 72/72 或列出失败项。
+v1.8 (2026-12-03): S1 整改核验并入 A 系列后重编——S 系列新增 T64a 轮转后启动
+验链不拒启、T73 多次轮转跨段验链、T74 轮转锚记录、T75 轮转后锚定值验链
+（原编号与 A 系列及 HMAC 线冲突, 顺延重编）。
 """
 import json, os, subprocess, sys, time, urllib.request, secrets, tempfile, shutil, threading, hashlib
 
@@ -626,6 +629,7 @@ def main():
         shutil.rmtree(tmp4, ignore_errors=True)
 
     # ---- K6 整改核验 (2026-12-02): 账本轮转 ----
+    # S1 整改核验 (2026-12-03): 轮转后开启启动验链不再拒启 (轮转×验链交互修复)
     tmp54 = tempfile.mkdtemp(prefix="ath-t54-")
     p54 = start_server(env_extra={"ATH_DATA_DIR": tmp54, "ATH_AUDIT_MAX_BYTES": "1500"},
                        data_dir=tmp54)
@@ -636,7 +640,77 @@ def main():
         check("T64 账本超限轮转", rotated, f"rotated={rotated}")
     finally:
         p54.terminate()
-        shutil.rmtree(tmp54, ignore_errors=True)
+        p54.wait(timeout=5)
+    if rotated:
+        env54v = dict(os.environ, ATH_DATA_DIR=tmp54, ATH_AUDIT_VERIFY_ON_START="1")
+        p54v = subprocess.Popen([sys.executable, GW, str(PORT)], env=env54v,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            started54 = False
+            for _ in range(50):
+                try:
+                    call("GET", "/health"); started54 = True; break
+                except Exception:
+                    if p54v.poll() is not None:
+                        break
+                    time.sleep(0.2)
+            check("T64a 轮转后启动验链不拒启", started54 and p54v.poll() is None,
+                  f"started={started54} exit={p54v.poll()}")
+        finally:
+            p54v.terminate()
+            p54v.wait(timeout=5)
+    shutil.rmtree(tmp54, ignore_errors=True)
+
+    # ---- S1 整改核验 (2026-12-03): 轮转段链式接力——多次轮转后跨段验链完整、
+    # 轮转锚记录携带上一段链尾、轮转后锚定值验链通过 ----
+    tmp67 = tempfile.mkdtemp(prefix="ath-t67-")
+    p67 = start_server(env_extra={"ATH_DATA_DIR": tmp67, "ATH_AUDIT_MAX_BYTES": "1500",
+                                  "ATH_AUDIT_MAX_SEGMENTS": "3"},
+                       data_dir=tmp67)
+    try:
+        for _ in range(60):  # 足量请求触发多次轮转
+            call("POST", "/ath/handshake/init", {"client_did": "did:ath:bad", "nonce": secrets.token_hex(16)})
+    finally:
+        p67.terminate()
+        p67.wait(timeout=5)
+    env67 = dict(os.environ, ATH_DATA_DIR=tmp67)
+    ledger67 = os.path.join(tmp67, "audit.jsonl")
+    segs67 = sorted(
+        (os.path.join(tmp67, f) for f in os.listdir(tmp67)
+         if f.startswith("audit.jsonl.") and f[len("audit.jsonl."):].isdigit()),
+        key=lambda p: -int(p.rsplit(".", 1)[1]))  # 旧→新
+    n_rotations = len(segs67)
+    v67 = subprocess.run([sys.executable, GW, "--verify-audit", ledger67],
+                         env=env67, capture_output=True, text=True)
+    v67res = json.loads(v67.stdout.strip())
+    check("T73 多次轮转跨段验链完整",
+          n_rotations >= 2 and v67res.get("intact") is True and v67res.get("verified", 0) > 0,
+          f"segments={n_rotations} intact={v67res.get('intact')} verified={v67res.get('verified')}")
+    # T74 轮转锚记录: 轮转后新段的链首条为 audit_rotated 且携带上一段链尾
+    anchor_ok = False
+    for seg68 in segs67 + [ledger67]:
+        first_chain = None
+        for line68 in open(seg68, encoding="utf-8"):
+            r68 = json.loads(line68)
+            if "hash" in r68:
+                first_chain = r68
+                break
+        if first_chain and first_chain.get("event") == "audit_rotated" \
+                and first_chain.get("prev_segment_tail") == first_chain.get("prev"):
+            anchor_ok = True
+            break
+    check("T74 轮转锚记录携带上一段链尾", anchor_ok, f"segments={n_rotations}")
+    # T75 轮转后锚定值验链通过 (跨段验链 + 期望链尾一致)
+    a69 = subprocess.run([sys.executable, GW, "--anchor-audit", ledger67],
+                         env=env67, capture_output=True, text=True)
+    a69res = json.loads(a69.stdout.strip())
+    v69 = subprocess.run([sys.executable, GW, "--verify-audit", ledger67, a69res["tail"]],
+                         env=env67, capture_output=True, text=True)
+    v69res = json.loads(v69.stdout.strip())
+    check("T75 轮转后锚定值验链通过",
+          v69.returncode == 0 and v69res.get("anchored") is True,
+          f"anchored={v69res.get('anchored')} tail_records={a69res.get('chained_records')}")
+    shutil.rmtree(tmp67, ignore_errors=True)
 
     # ---- K9 整改核验 (2026-12-02): 启动验链 fail-closed ----
     tmp55 = tempfile.mkdtemp(prefix="ath-t55-")
