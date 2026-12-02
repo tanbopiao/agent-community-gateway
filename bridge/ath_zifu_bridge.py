@@ -106,39 +106,47 @@ def _consume(path: str, pos: int) -> tuple:
     return cur, fed
 
 
+def poll_once(st: dict) -> int:
+    """单轮消费（S2 整改随附提取, 供确定性测试; 行为与主循环体一致）。
+    轮转检测（inode 变化）→ 段位移交 → 先补消费轮转段（旧→新）再消费当前文件。
+    原地更新状态字典 st（offset/segments/ino）, 返回本轮喂入条数。"""
+    ino = os.stat(AUDIT).st_ino
+    size = os.path.getsize(AUDIT)
+    if st["ino"] is not None and ino != st["ino"]:
+        # S2 整改: 轮转（换文件）——旧当前文件已成 .1 段, 更早段顺移;
+        # 未消费位置随段号移交, 先补消费旧段再读新文件, 记录不丢。
+        shifted = {}
+        for k in range(1, _MAX_SEG_SCAN):
+            v = st["segments"].get(f".{k}")
+            if v is not None:
+                shifted[f".{k + 1}"] = v
+        st["segments"] = shifted
+        st["segments"][".1"] = st["offset"]
+        st["offset"] = 0
+    elif size < st["offset"]:
+        # 账本被原地重建（inode 未变）：从头重放（可能重复灌入, 既有口径）
+        st["offset"] = 0
+    st["ino"] = ino
+    fed_total = 0
+    # 先补消费轮转段（旧→新）, 再消费当前文件
+    for k in range(_MAX_SEG_SCAN, 0, -1):
+        seg_pos, fed = _consume(f"{AUDIT}.{k}", st["segments"].get(f".{k}", 0))
+        if fed or seg_pos != st["segments"].get(f".{k}", 0):
+            st["segments"][f".{k}"] = seg_pos
+            fed_total += fed
+    seg_pos, fed = _consume(AUDIT, st["offset"])
+    if fed or seg_pos != st["offset"]:
+        st["offset"] = seg_pos
+        fed_total += fed
+    return fed_total
+
+
 def main() -> None:
     st = load_state()
     print(f"ath-zifu bridge started, offset={st['offset']}, audit={AUDIT}", flush=True)
     while True:
         try:
-            ino = os.stat(AUDIT).st_ino
-            size = os.path.getsize(AUDIT)
-            if st["ino"] is not None and ino != st["ino"]:
-                # S2 整改: 轮转（换文件）——旧当前文件已成 .1 段, 更早段顺移;
-                # 未消费位置随段号移交, 先补消费旧段再读新文件, 记录不丢。
-                shifted = {}
-                for k in range(1, _MAX_SEG_SCAN):
-                    v = st["segments"].get(f".{k}")
-                    if v is not None:
-                        shifted[f".{k + 1}"] = v
-                st["segments"] = shifted
-                st["segments"][".1"] = st["offset"]
-                st["offset"] = 0
-            elif size < st["offset"]:
-                # 账本被原地重建（inode 未变）：从头重放（可能重复灌入, 既有口径）
-                st["offset"] = 0
-            st["ino"] = ino
-            fed_total = 0
-            # 先补消费轮转段（旧→新）, 再消费当前文件
-            for k in range(_MAX_SEG_SCAN, 0, -1):
-                seg_pos, fed = _consume(f"{AUDIT}.{k}", st["segments"].get(f".{k}", 0))
-                if fed or seg_pos != st["segments"].get(f".{k}", 0):
-                    st["segments"][f".{k}"] = seg_pos
-                    fed_total += fed
-            seg_pos, fed = _consume(AUDIT, st["offset"])
-            if fed or seg_pos != st["offset"]:
-                st["offset"] = seg_pos
-                fed_total += fed
+            fed_total = poll_once(st)
             # 状态每轮落盘: 保住轮转检测所需的 inode 与各段消费位置
             save_state(st)
             if fed_total:
