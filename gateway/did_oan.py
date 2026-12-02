@@ -53,9 +53,7 @@ def parse_did_oan(value):
     if len(segments) != 4 or segments[0] != "did" or segments[1] != OAN_METHOD:
         raise DidOanError("did_method_mismatch")
     routing_code, suffix_code = segments[2], segments[3]
-    # 兼容大写路由码归一化 (对齐 oan-did-resolver normalizeOanId)
-    if routing_code.isupper():
-        routing_code = routing_code.upper()
+    # base58 大小写敏感, 不做大小写折叠; 大写输入若不匹配正则按 invalid_did 拒绝
     did_id = routing_code + ":" + suffix_code
     if not OAN_DID_ID_RE.match(did_id):
         raise DidOanError("invalid_did")

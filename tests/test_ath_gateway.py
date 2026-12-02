@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""ATH 网关功能测试套件 v1.2 —— 47 项核对题（评审锚点规范口径：客观项逐项附证据）
+"""ATH 网关功能测试套件 v1.3 —— 49 项核对题（评审锚点规范口径：客观项逐项附证据）
 
 用法: python3 tests/test_ath_gateway.py
-输出: 每项 PASS/FAIL 与证据行, 末尾汇总 47/47 或列出失败项。
+输出: 每项 PASS/FAIL 与证据行, 末尾汇总 49/49 或列出失败项。
 """
 import json, os, subprocess, sys, time, urllib.request, secrets, tempfile, shutil, threading, hashlib
 
@@ -50,7 +50,7 @@ def start_server(env_extra=None, data_dir=None):
 
 def main():
     tmp = tempfile.mkdtemp(prefix="ath-test-")
-    env = dict(os.environ, ATH_DATA_DIR=tmp)
+    env = dict(os.environ, ATH_DATA_DIR=tmp, ATH_SEED_DEMO="1")
     p = subprocess.Popen([sys.executable, GW, str(PORT)], env=env,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
@@ -106,14 +106,17 @@ def main():
              "proof": _h.new(sec.encode(), r3["nonce"].encode(), _hl.sha256).hexdigest()})
         server_secret = json.load(open(os.path.join(tmp, "keys.json")))["server_secret"].encode()
         pre_issued = int(time.time())
-        pre = _h.new(server_secret, ("preauth:" + did + ":u1:" + str(pre_issued)).encode(), _hl.sha256).hexdigest()
+        pre = _h.new(server_secret, ("preauth:" + did + ":u1:" + str(pre_issued) + ":a2a:discover,a2a:tasks:read").encode(), _hl.sha256).hexdigest()
         s, r = call("POST", "/ath/auth/request", {"hs_id": r3["hs_id"], "client_id": cid,
                     "scopes": ["a2a:discover", "a2a:tasks:read"], "user_id": "u1",
                     "pre_authorization": pre, "pre_issued_at": pre_issued})
         request_id = r.get("request_id")
         check("T10 预授权凭证受理", s == 200 and request_id, f"status={s}")
-        # T11 预授权路径直接出令牌（用户同意已覆盖）
+        # T11 预授权路径直接出令牌（用户同意已覆盖; P7 整改: 令牌端点须客户端绑定证明）
         s, r = call("POST", "/ath/token", {"request_id": request_id})
+        check("T48 令牌端点无客户端证明拒绝", s == 401 and r.get("error") == "client_verification_failed", f"status={s} err={r.get('error')}")
+        proof_t = _h.new(sec.encode(), ("token:" + request_id).encode(), _hl.sha256).hexdigest()
+        s, r = call("POST", "/ath/token", {"request_id": request_id, "client_id": cid, "client_proof": proof_t})
         token = r.get("access_token")
         check("T11 预授权颁发访问令牌", s == 200 and token, f"status={s}")
         # T12 令牌访问受保护端点
@@ -276,8 +279,10 @@ def main():
                     "confirmation_proof": cproof})
         check("T20 确认凭证通过三方交集", s == 200 and r.get("granted_scopes") == ["a2a:discover", "a2a:tasks:write"],
               f"status={s} granted={r.get('granted_scopes')}")
-        # T21 确认后令牌可访问受保护端点
-        _, r = call2("POST", "/ath/token", {"request_id": r5a["request_id"]})
+        # T21 确认后令牌可访问受保护端点 (P7 整改: 令牌端点须客户端绑定证明)
+        proof_t2 = _h.new(new_sec.encode(), ("token:" + r5a["request_id"]).encode(), _hl.sha256).hexdigest()
+        _, r = call2("POST", "/ath/token", {"request_id": r5a["request_id"],
+                    "client_id": new_cid, "client_proof": proof_t2})
         token2 = r.get("access_token")
         s, r = call2("GET", "/ath/protected/resource", token=token2)
         check("T21 确认后令牌访问通过", s == 200 and r.get("ok") is True, f"status={s}")
@@ -316,7 +321,7 @@ def main():
         call2("POST", "/ath/handshake/verify", {"hs_id": r7["hs_id"], "client_id": new_cid,
              "proof": _h.new(new_sec.encode(), r7["nonce"].encode(), _hl.sha256).hexdigest()})
         issued_old = int(time.time()) - 2 * 86400
-        pre_old = _h.new(server_secret2, ("preauth:" + new_did + ":u7:" + str(issued_old)).encode(), _hl.sha256).hexdigest()
+        pre_old = _h.new(server_secret2, ("preauth:" + new_did + ":u7:" + str(issued_old) + ":a2a:discover").encode(), _hl.sha256).hexdigest()
         s, r = call2("POST", "/ath/auth/request", {"hs_id": r7["hs_id"], "client_id": new_cid,
                     "scopes": ["a2a:discover"], "user_id": "u7",
                     "pre_authorization": pre_old, "pre_issued_at": issued_old})
@@ -330,7 +335,7 @@ def main():
               f"status={s} err={r.get('error')}")
         # T29 有效预授权受理并直接出令牌
         issued_now = int(time.time())
-        pre_ok = _h.new(server_secret2, ("preauth:" + new_did + ":u9:" + str(issued_now)).encode(), _hl.sha256).hexdigest()
+        pre_ok = _h.new(server_secret2, ("preauth:" + new_did + ":u9:" + str(issued_now) + ":a2a:discover,a2a:tasks:write").encode(), _hl.sha256).hexdigest()
         nonce_a8 = secrets.token_hex(16)
         _, r8 = call2("POST", "/ath/handshake/init", {"client_did": new_did, "nonce": nonce_a8})
         call2("POST", "/ath/handshake/verify", {"hs_id": r8["hs_id"], "client_id": new_cid,
@@ -340,8 +345,20 @@ def main():
                     "pre_authorization": pre_ok, "pre_issued_at": issued_now})
         request_id9 = r.get("request_id")
         check("T29 有效预授权受理", s == 200 and request_id9, f"status={s}")
-        s, r = call2("POST", "/ath/token", {"request_id": request_id9})
+        proof_t3 = _h.new(new_sec.encode(), ("token:" + request_id9).encode(), _hl.sha256).hexdigest()
+        s, r = call2("POST", "/ath/token", {"request_id": request_id9,
+                    "client_id": new_cid, "client_proof": proof_t3})
         check("T30 预授权路径出令牌", s == 200 and r.get("access_token"), f"status={s}")
+        # T49 预授权重放拒绝 (P8 整改: 预授权凭证单次有效)
+        nonce_a9 = secrets.token_hex(16)
+        _, r9 = call2("POST", "/ath/handshake/init", {"client_did": new_did, "nonce": nonce_a9})
+        call2("POST", "/ath/handshake/verify", {"hs_id": r9["hs_id"], "client_id": new_cid,
+             "proof": _h.new(new_sec.encode(), r9["nonce"].encode(), _hl.sha256).hexdigest()})
+        s, r = call2("POST", "/ath/auth/request", {"hs_id": r9["hs_id"], "client_id": new_cid,
+                    "scopes": ["a2a:discover", "a2a:tasks:write"], "user_id": "u9",
+                    "pre_authorization": pre_ok, "pre_issued_at": issued_now})
+        check("T49 预授权重放拒绝", s == 409 and r.get("error") == "pre_authorization_replayed",
+              f"status={s} err={r.get('error')}")
     finally:
         p2.terminate()
         shutil.rmtree(tmp + "-2", ignore_errors=True)
