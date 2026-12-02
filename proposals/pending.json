@@ -5,7 +5,8 @@
     "score": 5,
     "fingerprint": "All-Hands-AI/OpenHands||9aa6c2c3",
     "action": "持续观察，暂不建议动作",
-    "status": "pending"
+    "status": "pending",
+    "note": "2026-12-03 归档注记（adjudication-sync 自动）：本条所属案子已裁（裁决：深拆归档，ruled_at 2026-12-01），见 proposals/adjudications.json（裁决册，main 侧只增不覆盖）。原条目保留不改写。"
   },
   {
     "ts": "2026-12-01T23:10:35.963481+08:00",
