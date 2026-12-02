@@ -1,0 +1,50 @@
+name: SelfHeal
+
+on:
+  schedule:
+    # 每 6 小时一轮自愈：UTC 01:17/07:17/13:17/19:17 = 北京 09:17/15:17/21:17/03:17
+    - cron: "17 1,7,13,19 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: selfheal
+  cancel-in-progress: false
+
+jobs:
+  heal:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: 安装测试依赖
+        run: python3 -m pip install --quiet pytest "mcp<2" pytest-timeout
+      - name: 女蜗式自愈轮（探测+修复+留痕）
+        id: heal
+        run: python3 kernel/selfheal.py once
+        continue-on-error: true
+      - name: 留痕归档到 selfheal-archive 分支（只增不覆盖）
+        run: |
+          git config user.name "gateway-selfheal-bot"
+          git config user.email "actions@users.noreply.github.com"
+          mkdir -p /tmp/healsnap
+          cp selfheal/selfheal-*.json /tmp/healsnap/
+          cp selfheal/selfheal-log.jsonl /tmp/healsnap/
+          if git ls-remote --exit-code --heads origin selfheal-archive >/dev/null 2>&1; then
+            git fetch origin selfheal-archive
+            git checkout -B selfheal-archive origin/selfheal-archive
+          else
+            git checkout --orphan selfheal-archive
+            git rm -rf --quiet . 2>/dev/null || true
+            rm -rf selfheal
+          fi
+          mkdir -p selfheal
+          cp /tmp/healsnap/selfheal-*.json selfheal/
+          cat /tmp/healsnap/selfheal-log.jsonl >> selfheal/selfheal-log.jsonl
+          git add selfheal/
+          git commit -m "selfheal: 自愈轮留痕（$(date -u +%Y-%m-%dT%H:%M:%SZ)）" || echo "无新增留痕，跳过提交"
+          git push origin selfheal-archive

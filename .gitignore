@@ -7,3 +7,5 @@ __pycache__/
 *.pyc
 # NFS 编辑残留
 .nfs*
+# 自愈轮运行时留痕（归档进 selfheal-archive 分支，main 不入库）
+selfheal/
