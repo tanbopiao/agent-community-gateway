@@ -136,7 +136,8 @@ class ATHConnector:
 
         confirm_credential 为服务方就本次请求动态签发的确认凭证
         （HMAC-SHA256(确认密钥, "confirm:" + request_id + ":" + user_id)），
-        经邮箱等带外通道获取；本机同源通道可不传。
+        经邮箱等带外通道获取。网关为 fail-closed 设计，确认凭证必填；
+        未传时网关将拒绝确认（本地同源通道也须取得凭证）。
         """
         if not self.request_id:
             raise ATHError("请先 request_scopes()")
@@ -157,7 +158,12 @@ class ATHConnector:
             return self._token
         if not self.request_id:
             raise ATHError("请先完成授权确认")
-        status, tr = self._post("/ath/token", {"request_id": self.request_id})
+        # P7 整改配套: 令牌端点要求客户端绑定证明, 防止仅凭 request_id 冒领
+        proof = hmac.new(self.client_secret.encode(),
+                         ("token:" + self.request_id).encode(), hashlib.sha256).hexdigest()
+        status, tr = self._post("/ath/token", {"request_id": self.request_id,
+                                               "client_id": self.client_id,
+                                               "client_proof": proof})
         if status != 200 or not tr.get("access_token", "").startswith("ath_"):
             raise ATHError("令牌颁发失败", status, tr)
         self._token = tr["access_token"]
