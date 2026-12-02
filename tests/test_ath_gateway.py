@@ -889,6 +889,173 @@ def main():
         p72.terminate()
         shutil.rmtree(tmp72, ignore_errors=True)
 
+    # ---------- B 系列整改核验 (2026-12-02, 认证对齐: 不申报, 但整改) ----------
+    sys.path.insert(0, os.path.join(ROOT, "gateway"))
+    import ed25519_fast as _edf  # noqa: E402
+    import base64 as _b64m  # noqa: E402
+
+    def _b64e(b):
+        return _b64m.urlsafe_b64encode(b).decode().rstrip("=")
+
+    def _b64d(s):
+        return _b64m.urlsafe_b64decode(s + "==")
+
+    GW_DID = "did:ath:hub-local"  # 测试未设 ATH_GATEWAY_DID, 与网关默认一致
+
+    def _mk_att(seed, agent_id, jti, iat=None, exp=None, aud=GW_DID, sub=None):
+        """构造 Ed25519 签名身份证明 (header.payload.sig, b64url JSON 三段)。"""
+        header = _b64e(json.dumps({"alg": "Ed25519", "typ": "JWT"}, sort_keys=True).encode())
+        now_i = int(time.time())
+        payload = _b64e(json.dumps({"sub": sub or agent_id, "aud": aud, "iat": iat or now_i,
+                                    "exp": exp or (now_i + 600), "jti": jti},
+                                   sort_keys=True).encode())
+        sig = _edf.sign(seed, (header + "." + payload).encode())
+        return header + "." + payload + "." + _b64e(sig)
+
+    # T73 B1 整改核验: attestation 合格受理 / 篡改拒绝 / 过期拒绝 / jti 重放拒绝
+    tmp73 = tempfile.mkdtemp(prefix="ath-t73-")
+    p73 = start_server(env_extra={"ATH_DATA_DIR": tmp73,
+                                  "ATH_REGISTRATION_SECRET": "reg-secret-for-test"},
+                       data_dir=tmp73)
+    try:
+        seed73 = os.urandom(32)
+        pub73 = _edf.public_from_seed(seed73)
+        agent_uri = "https://agents.example.org/scope-att"
+        reg_at73 = int(time.time())
+        proof73 = _h.new(b"reg-secret-for-test", ("register:attest1:" + str(reg_at73)).encode(),
+                         _hl.sha256).hexdigest()
+        att_ok = _mk_att(seed73, agent_uri, "jti-t73-1")
+        s, r = call("POST", "/ath/agents/register", {
+            "name": "attest1", "registration_proof": proof73, "registered_at": reg_at73,
+            "agent_id": agent_uri, "attestation": att_ok,
+            "identity": {"public_key": {"kty": "OKP", "crv": "Ed25519", "x": _b64e(pub73)}}})
+        ok_accept = s == 200 and r.get("agent_id") == agent_uri
+        # 篡改: 换 payload 段 (sub 不符) → 403
+        reg_at73b = reg_at73 + 1
+        proof73b = _h.new(b"reg-secret-for-test", ("register:attest2:" + str(reg_at73b)).encode(),
+                          _hl.sha256).hexdigest()
+        att_bad = _mk_att(seed73, agent_uri, "jti-t73-2", sub="https://evil.example.org/x")
+        s2, r2 = call("POST", "/ath/agents/register", {
+            "name": "attest2", "registration_proof": proof73b, "registered_at": reg_at73b,
+            "agent_id": agent_uri, "attestation": att_bad,
+            "identity": {"public_key": {"kty": "OKP", "crv": "Ed25519", "x": _b64e(pub73)}}})
+        ok_tamper = s2 == 403 and r2.get("error") == "identity_verification_failed"
+        # 过期: exp 在过去 → 403
+        reg_at73c = reg_at73 + 2
+        proof73c = _h.new(b"reg-secret-for-test", ("register:attest3:" + str(reg_at73c)).encode(),
+                          _hl.sha256).hexdigest()
+        att_exp = _mk_att(seed73, agent_uri, "jti-t73-3", exp=reg_at73c - 10)
+        s3, r3 = call("POST", "/ath/agents/register", {
+            "name": "attest3", "registration_proof": proof73c, "registered_at": reg_at73c,
+            "agent_id": agent_uri, "attestation": att_exp,
+            "identity": {"public_key": {"kty": "OKP", "crv": "Ed25519", "x": _b64e(pub73)}}})
+        ok_expired = s3 == 403 and r3.get("error") == "identity_verification_failed"
+        # jti 重放: 同一合格 attestation 第二次提交 → 403 (新注册凭证, 旧 jti)
+        reg_at73d = reg_at73 + 3
+        proof73d = _h.new(b"reg-secret-for-test", ("register:attest4:" + str(reg_at73d)).encode(),
+                          _hl.sha256).hexdigest()
+        s4, r4 = call("POST", "/ath/agents/register", {
+            "name": "attest4", "registration_proof": proof73d, "registered_at": reg_at73d,
+            "agent_id": agent_uri, "attestation": att_ok,
+            "identity": {"public_key": {"kty": "OKP", "crv": "Ed25519", "x": _b64e(pub73)}}})
+        ok_replay = s4 == 403 and r4.get("error") == "identity_verification_failed"
+        check("T73 B1 attestation合格受理/篡改拒绝/过期拒绝/jti重放拒绝",
+              ok_accept and ok_tamper and ok_expired and ok_replay,
+              f"accept={ok_accept} tamper={ok_tamper}({s2}) expired={ok_expired}({s3}) replay={ok_replay}({s4})")
+    finally:
+        p73.terminate()
+        shutil.rmtree(tmp73, ignore_errors=True)
+
+    # T74 B2 整改核验: 发现文档公钥验签握手响应通过 / 篡改失败
+    tmp74 = tempfile.mkdtemp(prefix="ath-t74-")
+    p74 = start_server(env_extra={"ATH_DATA_DIR": tmp74}, data_dir=tmp74)
+    try:
+        _, disc = call("GET", "/.well-known/ath.json")
+        gw_pub = _b64d(disc.get("signing_public_key", ""))
+        did74 = "did:ath:agent-t74verify"  # 握手发起仅校验 DID 语法, 无需注册
+        nonce74 = secrets.token_hex(16)
+        _, hr = call("POST", "/ath/handshake/init", {"client_did": did74, "nonce": nonce74})
+        sig_msg = (nonce74 + "." + did74 + "." + hr["nonce"] + "." + hr["version"]).encode()
+        ok_verify = (disc.get("signing_algorithm") == "Ed25519"
+                     and hr.get("signature_alg") == "Ed25519"
+                     and _edf.verify(gw_pub, sig_msg, _b64d(hr["signature"])))
+        ok_tampered = not _edf.verify(gw_pub, sig_msg + b"x", _b64d(hr["signature"]))
+        check("T74 B2 发现文档公钥验签握手响应通过/篡改失败",
+              ok_verify and ok_tampered and disc.get("versions") == ["0.2"],
+              f"verify={ok_verify} tamper_rejected={ok_tampered} versions={disc.get('versions')}")
+    finally:
+        p74.terminate()
+        shutil.rmtree(tmp74, ignore_errors=True)
+
+    # T75 B3 整改核验: 版本协商受理 / 不支持版本拒绝
+    tmp75 = tempfile.mkdtemp(prefix="ath-t75-")
+    p75 = start_server(env_extra={"ATH_DATA_DIR": tmp75}, data_dir=tmp75)
+    try:
+        did75 = "did:ath:agent-t75negotiate"  # 握手发起仅校验 DID 语法, 无需注册
+        _, r75a = call("POST", "/ath/handshake/init",
+                       {"client_did": did75, "nonce": secrets.token_hex(16),
+                        "versions": ["0.2"]})
+        ok_neg = r75a.get("version") == "0.2"
+        _, r75b = call("POST", "/ath/handshake/init",
+                       {"client_did": did75, "nonce": secrets.token_hex(16),
+                        "versions": ["9.9", "0.1"]})
+        ok_rej = r75b.get("error") == "version_not_supported"
+        check("T75 B3 版本协商受理/不支持版本拒绝",
+              ok_neg and ok_rej, f"negotiated={r75a.get('version')} rejected={r75b.get('error')}")
+    finally:
+        p75.terminate()
+        shutil.rmtree(tmp75, ignore_errors=True)
+
+    # T76 B4 整改核验: 令牌含 provider_id / 服务方不符 403 provider_mismatch
+    tmp76 = tempfile.mkdtemp(prefix="ath-t76-")
+    p76 = start_server(env_extra={"ATH_DATA_DIR": tmp76,
+                                  "ATH_REGISTRATION_SECRET": "reg-secret-for-test",
+                                  "ATH_USER_CONFIRM_SECRET": "confirm-secret-for-test"},
+                       data_dir=tmp76)
+    try:
+        reg_at76 = int(time.time())
+        proof76 = _h.new(b"reg-secret-for-test", ("register:prov1:" + str(reg_at76)).encode(),
+                         _hl.sha256).hexdigest()
+        _, reg76 = call("POST", "/ath/agents/register", {
+            "name": "prov1", "registration_proof": proof76, "registered_at": reg_at76})
+        cid76, sec76, did76 = reg76["client_id"], reg76["client_secret"], reg76["did"]
+        _, hr76 = call("POST", "/ath/handshake/init", {"client_did": did76, "nonce": secrets.token_hex(16)})
+        call("POST", "/ath/handshake/verify", {"hs_id": hr76["hs_id"], "client_id": cid76,
+             "proof": _h.new(sec76.encode(), hr76["nonce"].encode(), _hl.sha256).hexdigest()})
+        # 未知 provider 显式拒绝
+        _, ar76b = call("POST", "/ath/auth/request", {"hs_id": hr76["hs_id"], "client_id": cid76,
+                        "scopes": ["a2a:discover"], "user_id": "u1", "provider_id": "other-prov"})
+        ok_unknown = ar76b.get("error") == "unknown_provider"
+        # 正常流程: 默认 provider_id 入绑令牌
+        _, ar76 = call("POST", "/ath/auth/request", {"hs_id": hr76["hs_id"], "client_id": cid76,
+                       "scopes": ["a2a:discover"], "user_id": "u1"})
+        _, conf76 = call("POST", "/ath/auth/confirm", {"request_id": ar76["request_id"], "approved": True,
+                        "confirmation_proof": _h.new(b"confirm-secret-for-test",
+                            ("confirm:" + ar76["request_id"] + ":u1").encode(), _hl.sha256).hexdigest()})
+        cp76 = _h.new(sec76.encode(), ("token:" + ar76["request_id"]).encode(), _hl.sha256).hexdigest()
+        _, tok76 = call("POST", "/ath/token", {"request_id": ar76["request_id"], "client_id": cid76,
+                        "client_proof": cp76})
+        body76 = json.loads(_b64d(tok76["access_token"][4:].rsplit(".", 1)[0]))
+        ok_bound = body76.get("provider_id") == "hub-local"
+        _, prot76 = call("GET", "/ath/protected/a2a:discover", token=tok76["access_token"])
+        ok_access = prot76.get("ok") is True
+        # 伪造 provider_id="other" 的令牌 (Ed25519 签名, 密钥取自 keys.json) → 403 provider_mismatch
+        keys76 = json.load(open(os.path.join(tmp76, "keys.json")))
+        seed76 = bytes.fromhex(keys76["ed25519_seed"])
+        forged76 = {"agent_did": did76, "user_id": "u1", "scopes": ["a2a:discover"],
+                    "provider_id": "other-prov", "iat": int(time.time()),
+                    "exp": int(time.time()) + 600, "jti": "forged-t76", "kid": keys76.get("kid", "x")}
+        fb76 = _b64e(json.dumps(forged76, sort_keys=True).encode())
+        fsig76 = _b64e(_edf.sign(seed76, fb76.encode()))
+        _, prot76b = call("GET", "/ath/protected/a2a:discover", token="ath_" + fb76 + "." + fsig76)
+        ok_mismatch = prot76b.get("error") == "forbidden" and prot76b.get("detail") == "provider_mismatch"
+        check("T76 B4 令牌含provider_id/未知provider拒绝/不符403",
+              ok_unknown and ok_bound and ok_access and ok_mismatch,
+              f"unknown={ok_unknown} bound={ok_bound} access={ok_access} mismatch={ok_mismatch}")
+    finally:
+        p76.terminate()
+        shutil.rmtree(tmp76, ignore_errors=True)
+
     ok = sum(1 for _, c, _ in results if c)
     print(f"\n== 汇总: {ok}/{len(results)} ==")
     sys.exit(0 if ok == len(results) else 1)

@@ -277,11 +277,15 @@ def b64url(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).decode().rstrip("=")
 
 
-def issue_token(agent_did: str, user_id: str, scopes: list) -> str:
+def issue_token(agent_did: str, user_id: str, scopes: list,
+                provider_id: str = "hub-local") -> str:
     """评审硬伤①修复(2026-12-02): 令牌改 Ed25519 非对称签名。
     验证方持公钥即可验签, 无需共享密钥; 公钥经发现端点分发。"""
     payload = {
         "agent_did": agent_did, "user_id": user_id, "scopes": scopes,
+        # B 系列整改(2026-12-02, 认证对齐): 令牌绑定升级四元组——
+        # 接入方 × 用户 × 服务方 × 范围, 服务方维度显式入绑
+        "provider_id": provider_id,
         "iat": int(time.time()), "exp": int(time.time()) + TOKEN_TTL,
         "jti": secrets.token_hex(8),
         "kid": KID,  # K1 整改: 密钥代标识, 支持轮换
@@ -422,6 +426,8 @@ class Handler(BaseHTTPRequestHandler):
                 # 评审硬伤①修复(2026-12-02): Ed25519 公钥分发, 验证方无需共享密钥即可验签
                 "signing_public_key": b64url(ED25519_PUBLIC),
                 "signing_algorithm": "Ed25519",
+                # B 系列整改(2026-12-02, 认证对齐 D4): 支持版本清单, 供客户端版本协商
+                "versions": [ATH_VERSION],
                 "capabilities": ["handshake-0.1", "scope-intersection", "token-revocation",
                                  "ed25519"],
             })
@@ -439,6 +445,12 @@ class Handler(BaseHTTPRequestHandler):
             if required not in payload.get("scopes", []):
                 audit("scope_denied", agent=payload.get("agent_did"), required=required, path=self.path)
                 return self._send(403, {"error": "forbidden", "detail": "scope_not_granted"})
+            # B 系列整改(2026-12-02, 认证对齐 D5): 令牌绑定四元组校验——
+            # 服务方维度不符即拒绝; 旧令牌无 provider_id 字段按 "hub-local" 兼容
+            if payload.get("provider_id", "hub-local") != "hub-local":
+                audit("provider_mismatch", agent=payload.get("agent_did"),
+                      provider_id=payload.get("provider_id"), path=self.path)
+                return self._send(403, {"error": "forbidden", "detail": "provider_mismatch"})
             audit("protected_access", agent=payload.get("agent_did"), path=self.path)
             return self._send(200, {"ok": True, "agent_did": payload.get("agent_did"),
                                     "scopes": payload.get("scopes", []), "service": "hub-local"})
@@ -507,6 +519,27 @@ class Handler(BaseHTTPRequestHandler):
             if not did_oan.valid_client_did(client_did) or not nonce_a:
                 audit("handshake_init_rejected", client_did=client_did)
                 return self._send(400, {"error": "invalid_request"})
+            # B 系列整改(2026-12-02, 认证对齐 D4): 版本协商——客户端可选携带
+            # versions 数组, 与网关支持列表取交集; 交集为空即显式拒绝;
+            # 客户端省略则按网关唯一版本受理 (向后兼容)
+            supported_versions = [ATH_VERSION]
+            if "versions" in req:
+                requested_versions = req.get("versions")
+                if not isinstance(requested_versions, list) \
+                        or not all(isinstance(v, str) for v in requested_versions):
+                    audit("version_negotiation_rejected", client_did=client_did,
+                          reason="versions_not_array")
+                    return self._send(400, {"error": "invalid_request",
+                                            "detail": "versions must be an array of strings"})
+                selected_versions = sorted(set(requested_versions) & set(supported_versions))
+                if not selected_versions:
+                    audit("version_negotiation_rejected", client_did=client_did,
+                          requested=requested_versions)
+                    return self._send(400, {"error": "version_not_supported",
+                                            "supported_versions": supported_versions})
+                selected_version = selected_versions[0]
+            else:
+                selected_version = ATH_VERSION
             if client_did.startswith(did_oan.OAN_DID_PREFIX):
                 audit("handshake_init_oan", client_did=client_did)
                 # M2 整改 (2026-12-02): 降级路径审计留痕; 设 ATH_DID_OAN_REQUIRE_RESOLVE=1
@@ -532,10 +565,13 @@ class Handler(BaseHTTPRequestHandler):
             nonce_b = secrets.token_hex(16)
             STORE.handshake_put(hs_id, client_did, nonce_a, nonce_b, now)
             resp = {"type": "handshake_response", "hs_id": hs_id, "server_did": GATEWAY_DID,
-                    "version": ATH_VERSION, "capabilities": ["Ed25519", "HMAC-SHA256"],
+                    "version": selected_version, "capabilities": ["Ed25519", "HMAC-SHA256"],
                     "signature_alg": "Ed25519",
                     "nonce": nonce_b,
-                    "signature": sign_ed25519(nonce_a + "." + client_did),
+                    # B 系列整改(2026-12-02, 认证对齐 D3): Ed25519 签名覆盖扩展为
+                    # nonce_a.client_did.nonce_b.selected_version 四元组——
+                    # 客户端经发现文档 signing_public_key 独立验签
+                    "signature": sign_ed25519(nonce_a + "." + client_did + "." + nonce_b + "." + selected_version),
                     "timestamp": now}
             audit("handshake_init", hs_id=hs_id, client_did=client_did)
             return self._send(200, resp)
@@ -580,13 +616,23 @@ class Handler(BaseHTTPRequestHandler):
             requested = req.get("scopes", [])
             user_id = req.get("user_id", "")
             pre = req.get("pre_authorization", "")  # 步骤0 预授权凭证 (可选)
+            # B 系列整改(2026-12-02, 认证对齐 D5): 令牌绑定升级四元组——
+            # 接入方 × 用户 × 服务方 × 范围。provider_id 可选, 默认 "hub-local";
+            # 不在支持列表即显式拒绝, 不静默降级
+            provider_id = req.get("provider_id", "hub-local")
+            if not isinstance(provider_id, str) or provider_id != "hub-local":
+                audit("auth_request_rejected", client_did=client["did"] if client else "",
+                      reason="unknown_provider", provider_id=provider_id)
+                return self._send(400, {"error": "unknown_provider",
+                                        "supported_providers": ["hub-local"]})
             if not client or not requested or not user_id:
                 return self._send(400, {"error": "invalid_request"})
             if STORE.revoked_agents_contains(req.get("client_id", "")):  # K5 整改: 已吊销接入方拒绝
                 audit("agent_revoked_access", client_id=req.get("client_id"))
                 return self._send(401, {"error": "agent_revoked"})
             request_id = "req_" + secrets.token_hex(8)
-            STORE.pending_put(request_id, client["did"], user_id, requested, pre, now)
+            STORE.pending_put(request_id, client["did"], user_id, requested, pre, now,
+                              provider_id=provider_id)  # B 系列整改: 服务方维度入绑
             audit("auth_request", request_id=request_id, client_did=client["did"],
                   scopes=requested, pre_auth=bool(pre))
             # 有预授权凭证且匹配 -> 视为用户已同意 (步骤7 由预授权覆盖)
@@ -652,6 +698,100 @@ class Handler(BaseHTTPRequestHandler):
             if STORE.registration_check_put(reg_key, now):
                 audit("registration_replay_rejected", name=name)
                 return self._send(409, {"error": "registration_replayed"})
+            # B 系列整改(2026-12-02, 认证对齐 D1): 网址形态身份 + Ed25519 签名身份证明。
+            # 三字段 (agent_id / attestation / identity) 要么全给要么全不给;
+            # 给了即强制核验: alg 钉死 Ed25519, 验签 + exp + iat 时窗 + jti 单次防重放
+            # + aud=网关 DID + sub=agent_id; 核验失败 403, 不降级受理
+            att_agent_id = req.get("agent_id", "")
+            att = req.get("attestation", "")
+            identity = req.get("identity")
+            if bool(att_agent_id) != bool(att) or bool(att) != (identity is not None):
+                audit("registration_rejected", name=name, reason="attestation_partial")
+                return self._send(400, {"error": "invalid_request",
+                                        "detail": "agent_id, attestation and identity must be provided together"})
+            agent_id_uri = None
+            public_key_jwk = None
+            if att:
+                if not isinstance(att_agent_id, str) or not (
+                        att_agent_id.startswith("http://")
+                        or att_agent_id.startswith("https://")
+                        or att_agent_id.startswith("urn:")):
+                    audit("registration_rejected", name=name, reason="agent_id_not_uri")
+                    return self._send(400, {"error": "invalid_request",
+                                            "detail": "agent_id must be a URI"})
+                parts = att.split(".")
+                if len(parts) != 3:
+                    audit("registration_rejected", name=name, reason="attestation_malformed")
+                    return self._send(403, {"error": "identity_verification_failed"})
+                try:
+                    import base64 as _b64
+
+                    def _d(s):
+                        return json.loads(_b64.urlsafe_b64decode(s + "=="))
+                    att_header = _d(parts[0])
+                    att_payload = _d(parts[1])
+                    att_sig = _b64.urlsafe_b64decode(parts[2] + "==")
+                except Exception:
+                    audit("registration_rejected", name=name, reason="attestation_malformed")
+                    return self._send(403, {"error": "identity_verification_failed"})
+                if not (isinstance(att_header, dict) and isinstance(att_payload, dict)):
+                    audit("registration_rejected", name=name, reason="attestation_malformed")
+                    return self._send(403, {"error": "identity_verification_failed"})
+                if att_header.get("alg") != "Ed25519":  # 算法钉死, 防 alg 混淆降级
+                    audit("registration_rejected", name=name, reason="attestation_alg")
+                    return self._send(403, {"error": "identity_verification_failed",
+                                            "detail": "alg must be Ed25519"})
+                if att_payload.get("aud") != GATEWAY_DID or att_payload.get("sub") != att_agent_id:
+                    audit("registration_rejected", name=name, reason="attestation_aud_sub")
+                    return self._send(403, {"error": "identity_verification_failed",
+                                            "detail": "aud/sub mismatch"})
+                if int(att_payload.get("exp", 0) or 0) < now:
+                    audit("registration_rejected", name=name, reason="attestation_expired")
+                    return self._send(403, {"error": "identity_verification_failed",
+                                            "detail": "attestation expired"})
+                try:
+                    iat = int(att_payload.get("iat"))
+                except (TypeError, ValueError):
+                    audit("registration_rejected", name=name, reason="attestation_iat_missing")
+                    return self._send(403, {"error": "identity_verification_failed",
+                                            "detail": "iat required"})
+                if abs(now - iat) > 300:
+                    audit("registration_rejected", name=name, reason="attestation_iat_window")
+                    return self._send(403, {"error": "identity_verification_failed",
+                                            "detail": "iat out of window"})
+                att_jti = att_payload.get("jti", "")
+                if not att_jti:
+                    audit("registration_rejected", name=name, reason="attestation_jti_missing")
+                    return self._send(403, {"error": "identity_verification_failed",
+                                            "detail": "jti required"})
+                if not isinstance(identity, dict) or not isinstance(
+                        identity.get("public_key"), dict):
+                    audit("registration_rejected", name=name, reason="identity_malformed")
+                    return self._send(403, {"error": "identity_verification_failed",
+                                            "detail": "identity.public_key required"})
+                pk_jwk = identity["public_key"]
+                if pk_jwk.get("kty") != "OKP" or pk_jwk.get("crv") != "Ed25519" \
+                        or not isinstance(pk_jwk.get("x"), str):
+                    audit("registration_rejected", name=name, reason="identity_key_malformed")
+                    return self._send(403, {"error": "identity_verification_failed",
+                                            "detail": "public_key must be an Ed25519 OKP JWK"})
+                try:
+                    import base64 as _b64pk
+                    att_pub = _b64pk.urlsafe_b64decode(pk_jwk["x"] + "==")
+                    att_msg = (parts[0] + "." + parts[1]).encode()
+                    if not ed25519_fast.verify(att_pub, att_msg, att_sig):
+                        raise ValueError("bad signature")
+                except Exception:
+                    audit("registration_rejected", name=name, reason="attestation_bad_signature")
+                    return self._send(403, {"error": "identity_verification_failed",
+                                            "detail": "signature verification failed"})
+                if STORE.attestation_check_put(att_jti, now):  # jti 单次有效, 原子登记 (SQLite)
+                    audit("attestation_replay_rejected", name=name, jti=att_jti)
+                    return self._send(403, {"error": "identity_verification_failed",
+                                            "detail": "jti replayed"})
+                agent_id_uri = att_agent_id
+                public_key_jwk = pk_jwk
+                audit("attestation_accepted", name=name, agent_id=att_agent_id, jti=att_jti)
             requested = req.get("scopes") or SERVICE_POLICY
             scopes = intersect(requested, SERVICE_POLICY, SERVICE_POLICY)
             if not scopes:
@@ -662,14 +802,19 @@ class Handler(BaseHTTPRequestHandler):
             # P9 整改: 落盘与状态表同锁, 防并发注册交错写
             with _AGENTS_LOCK:
                 AGENTS[cid] = {"did": did, "name": name, "client_secret": client_secret,
-                               "scopes": scopes, "created_at": now}
+                               "scopes": scopes, "created_at": now,
+                               # B 系列整改: 网址形态身份与公钥入档 (未提供则为 None)
+                               "agent_id_uri": agent_id_uri, "public_key": public_key_jwk}
                 save_json(AGENTS_FILE, AGENTS)
             audit("agent_registered", client_id=cid, did=did, scopes=scopes)
-            return self._send(200, {"type": "registration_result", "client_id": cid,
-                                    "did": did, "client_secret": client_secret,
-                                    "scopes": scopes,
-                                    "note": "client_secret 仅本次返回, 请妥善保存",
-                                    "timestamp": now})
+            resp = {"type": "registration_result", "client_id": cid,
+                    "did": did, "client_secret": client_secret,
+                    "scopes": scopes,
+                    "note": "client_secret 仅本次返回, 请妥善保存",
+                    "timestamp": now}
+            if agent_id_uri:
+                resp["agent_id"] = agent_id_uri
+            return self._send(200, resp)
 
         if self.path == "/ath/agents/revoke":
             # K5 整改: 接入方级吊销——持本人有效令牌即可吊销自己的接入方凭证,
@@ -752,7 +897,8 @@ class Handler(BaseHTTPRequestHandler):
             if not final:
                 STORE.pending_release(rid)
                 return self._send(403, {"error": "empty_scope_intersection"})
-            token = issue_token(pa["client_did"], pa["user_id"], final)
+            token = issue_token(pa["client_did"], pa["user_id"], final,
+                                pa.get("provider_id", "hub-local"))  # B 系列整改: 四元组入绑
             audit("token_issued", request_id=rid, agent=pa["client_did"],
                   scopes=final)
             # K8 整改: 已颁发的授权记录保留 issued 标记, 并发重复请求返回 409;
