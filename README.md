@@ -16,8 +16,15 @@
 | [docs/安全设计说明.md](docs/安全设计说明.md) | fail-closed、三方权限交集、哈希链账本可复算等安全设计与已知限制 |
 | [docs/演示脚本与评估对象说明.md](docs/演示脚本与评估对象说明.md) | 七个演示场景、评估对象边界、统一表述口径 |
 | [docs/演示接入指南.md](docs/演示接入指南.md) | 内置只读演示凭证，从公网真实走通注册→握手→授权→令牌全流程 |
+| [docs/DSH智能体接入指南.md](docs/DSH智能体接入指南.md) | DeepSeek Harness（DSH）经官方 MCP 客户端桥接入本网关：athsdk MCP 服务实测 9/9，配置样例与环境变量 |
+| [docs/九问智能体接入指南.md](docs/九问智能体接入指南.md) | 九问（openJiuwen）经 JiuwenSwarm MCP 通道接入本网关：athsdk MCP 服务实测 8/8，配置样例与版本注意 |
+| [docs/A2A标准接入指南.md](docs/A2A标准接入指南.md) | 标准 A2A v1.0 客户端接入：卡片发现、message/send 建任务、tasks/get 查询，2026-12-02 公网端到端实测闭环 |
+| [docs/MCP服务端部署说明.md](docs/MCP服务端部署说明.md) | athsdk MCP 服务端部署：stdio 与 streamable-http :9131 两种形态、环境变量、工具清单与集成矩阵 |
+| [docs/客户端与平台配置样例.md](docs/客户端与平台配置样例.md) | Claude Desktop/Code、Cursor、Windsurf、Zed、Continue、ChatGPT、Dify、Coze、百炼、千帆等客户端与平台的 MCP 配置样例 |
+| [docs/接入排错速查.md](docs/接入排错速查.md) | 401/403/409/503 等设计内拒绝路径速查：现象→原因→处置，含 A2A 通道报文错误与通用排查顺序 |
 | [docs/协议规范.md](docs/协议规范.md) | ATH 协议规范 v0.1 草案：端点清单、消息格式、scope、九步授权流程、错误码对照、安全模型与兼容性声明 |
 | [docs/宗源体系协议溯源提炼.md](docs/宗源体系协议溯源提炼.md) | 宗源体系协议溯源对照参考：三份登记册、七大协议族与网关可借鉴模式（仅对照参考，不构成依赖） |
+| [docs/治理闭环提炼.md](docs/治理闭环提炼.md) | 治理闭环对照参考：任务清单、absent/drift 偏差口径与偏差入闭环模式（仅对照参考，不构成依赖） |
 | [docs/玉衡治理闭环提炼.md](docs/玉衡治理闭环提炼.md) | 玉衡治理闭环对照参考：七政清单、absent/drift 偏差口径与偏差入闭环模式（仅对照参考，不构成依赖） |
 
 ## 代码目录
@@ -29,6 +36,7 @@
 | [tools/stress_operator.py](tools/stress_operator.py) | 压测算子：selftest 判定线 → L1 吞吐基线 → L2 并发压测，配套 [constraint-runtime](https://github.com/tanbopiao/constraint-runtime) 使用（`--src` 指向其检出目录的 `src/`） |
 | [connector/ath-connector/](connector/ath-connector/) | 社区集成 · ATH 连接器：智能体侧接入网关的客户端封装，九步握手＋A2A v1.0 便捷通道，纯标准库（[SKILL.md](connector/ath-connector/SKILL.md) 为智能体使用说明） |
 | [skills/github-avatar/](skills/github-avatar/SKILL.md) | 社区技能 · GitHub 自动化分身：个人名下仓库的全流程自主代管（建仓发布、发布即配套、例行维护、限流应对），含自主执行边界、确认边界与安全红线（[SKILL.md](skills/github-avatar/SKILL.md)） |
+| [skills/ath-gateway/](skills/ath-gateway/SKILL.md) | 社区技能 · ATH 网关接入包：把网关接入封装为 MCP 服务（athsdk mcp_server 四工具）与 Python 连接器两条路径，含凭证获取、安全红线与已验证状态（[SKILL.md](skills/ath-gateway/SKILL.md)） |
 | [tools/ath_selfcheck.py](tools/ath_selfcheck.py) | ATH 1.0 自助对齐工具：对任意网关一键自测（发现文档/注册/握手/授权确认/令牌吊销，含 8 项负例），输出 JSON 明细与自包含 HTML 报告页；报告样例见 [docs/自助对齐报告 20261202.md](docs/自助对齐报告%2020261202.md) |
 | [examples/ath_gateway_client.py](examples/ath_gateway_client.py) | 网关对接示例客户端：真实 HTTP 全流程（发现→注册→九步握手→授权→确认→令牌→受保护访问→吊销），内置确认环节两条设计内路径（503 未配置确认通道 / 403 待确认凭证）的处理指引；用法见 [examples/README.md](examples/README.md) |
 | [zifu/](zifu/README.md) | 紫府 · 可审计记忆机（中枢记忆层组件）：事件流只追加、快照带指纹、可核验回放、四级 scope、跨会话接续；与网关审计账本构成可审计闭环。核心纯标准库，AGPL-3.0 双许可（内部自用部署） |
