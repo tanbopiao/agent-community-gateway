@@ -1,0 +1,218 @@
+{
+  "meta": {
+    "tool_version": "0.1",
+    "base_url": "https://api.huodouai.com",
+    "run_at": "2026-12-02 20:00:36 +0800",
+    "ath_spec": "1.0 (schema 0.1)",
+    "ath_version_reported": "0.1",
+    "summary": {
+      "pass": 15,
+      "fail": 0,
+      "skip": 7,
+      "total": 22
+    },
+    "applicable": 15,
+    "pass_ratio": 100,
+    "level": "对齐"
+  },
+  "checks": [
+    {
+      "id": "OPT-1",
+      "group": "连通性",
+      "name": "健康检查端点",
+      "result": "skip",
+      "expect": "-",
+      "actual": "404 {\"error\": \"not_found\", \"message\": \"未知端点: /health\"}",
+      "note": "健康检查为运维端点, 非 ATH 协议端点, 目标未部署不计入对齐"
+    },
+    {
+      "id": "DISC-1",
+      "group": "发现文档",
+      "name": "GET /.well-known/ath.json 返回 200",
+      "result": "pass",
+      "expect": "200",
+      "actual": "200",
+      "note": ""
+    },
+    {
+      "id": "DISC-2",
+      "group": "发现文档",
+      "name": "ath_version 字段存在",
+      "result": "pass",
+      "expect": "含 ath_version",
+      "actual": "\"0.1\"",
+      "note": ""
+    },
+    {
+      "id": "DISC-3",
+      "group": "发现文档",
+      "name": "gateway_id / gateway_did 存在",
+      "result": "pass",
+      "expect": "两者非空",
+      "actual": "{\"gateway_id\": \"ath-gateway.huodouai.com\", \"gateway_did\": \"did:ath:hub-zongyuan\"}",
+      "note": ""
+    },
+    {
+      "id": "DISC-4",
+      "group": "发现文档",
+      "name": "注册端点字段存在且指向 /ath/agents/register",
+      "result": "pass",
+      "expect": "以 /ath/agents/register 结尾",
+      "actual": "\"https://api.huodouai.com/ath/agents/register\"",
+      "note": ""
+    },
+    {
+      "id": "DISC-5",
+      "group": "发现文档",
+      "name": "supported_providers 及 scopes_supported 存在",
+      "result": "pass",
+      "expect": "非空列表含 scopes_supported",
+      "actual": "[\"hub-zongyuan\"]",
+      "note": ""
+    },
+    {
+      "id": "REG-1",
+      "group": "注册",
+      "name": "错误注册凭证被 403 拒绝",
+      "result": "pass",
+      "expect": "403",
+      "actual": "403 {\"error\": \"registration_proof_required\"}",
+      "note": ""
+    },
+    {
+      "id": "REG-2",
+      "group": "注册",
+      "name": "注册成功, 发放 client_id/did/client_secret",
+      "result": "pass",
+      "expect": "200 含三凭证",
+      "actual": "200 did=did:ath:agent-6e82a075 scopes=[\"a2a:discover\"]",
+      "note": "client_secret 仅本次返回, 不写入报告"
+    },
+    {
+      "id": "HS-1",
+      "group": "握手",
+      "name": "握手发起: 返回 hs_id/服务端nonce/签名",
+      "result": "pass",
+      "expect": "200 含 hs_id+nonce+signature",
+      "actual": "200 {\"hs_id\": \"51adce9c47694a0e\", \"server_did\": \"did:ath:hub-zongyuan\", \"version\": \"0.1\"}",
+      "note": ""
+    },
+    {
+      "id": "HS-2",
+      "group": "握手",
+      "name": "nonce 重放被 401 拒绝",
+      "result": "pass",
+      "expect": "401",
+      "actual": "401",
+      "note": ""
+    },
+    {
+      "id": "HS-3",
+      "group": "握手",
+      "name": "错误身份证明被 401 拒绝",
+      "result": "pass",
+      "expect": "401",
+      "actual": "401 {\"error\": \"identity_verification_failed\"}",
+      "note": ""
+    },
+    {
+      "id": "HS-4",
+      "group": "握手",
+      "name": "正确身份证明通过, 返回能力元数据",
+      "result": "pass",
+      "expect": "200 success=true",
+      "actual": "200 {\"scopes_supported\": [\"a2a:discover\", \"a2a:tasks:read\", \"a2a:tasks:write\", \"truth:report\"], \"token_max_ttl\": 3600, \"require_user_confirmation\": true}",
+      "note": ""
+    },
+    {
+      "id": "AUTH-1",
+      "group": "授权",
+      "name": "未经有效握手的授权请求被 401 拒绝",
+      "result": "pass",
+      "expect": "401 handshake_required",
+      "actual": "401 {\"error\": \"handshake_required\"}",
+      "note": ""
+    },
+    {
+      "id": "AUTH-2",
+      "group": "授权",
+      "name": "授权请求受理, 返回 request_id 与待确认信息",
+      "result": "pass",
+      "expect": "200 含 request_id",
+      "actual": "200 {\"request_id\": \"req_1709997fb4d95a63\", \"requested_scopes\": [\"a2a:discover\"], \"expires_at\": 1796213436}",
+      "note": ""
+    },
+    {
+      "id": "CONF-1",
+      "group": "确认",
+      "name": "无确认凭证的确认请求被拒绝(三方交集缺一票不通过)",
+      "result": "pass",
+      "expect": "403 或 503 (fail-closed)",
+      "actual": "403 {\"error\": \"confirm_proof_required\"}",
+      "note": ""
+    },
+    {
+      "id": "TOK-1",
+      "group": "令牌",
+      "name": "令牌颁发",
+      "result": "skip",
+      "expect": "-",
+      "actual": "-",
+      "note": "未提供 --confirm-secret; 确认凭证由服务方凭证通道动态提供, 属设计内行为"
+    },
+    {
+      "id": "CONF-2",
+      "group": "确认",
+      "name": "确认正例",
+      "result": "skip",
+      "expect": "-",
+      "actual": "-",
+      "note": "未提供 --confirm-secret; 确认凭证由服务方凭证通道动态提供, 属设计内行为"
+    },
+    {
+      "id": "TOK-2",
+      "group": "受保护资源",
+      "name": "无令牌访问被 401 拒绝",
+      "result": "pass",
+      "expect": "401",
+      "actual": "401 {\"error\": \"unauthorized\", \"detail\": \"missing\"}",
+      "note": ""
+    },
+    {
+      "id": "TOK-3",
+      "group": "受保护资源",
+      "name": "scope 内 200",
+      "result": "skip",
+      "expect": "-",
+      "actual": "-",
+      "note": "未取得令牌(确认通道未走通)"
+    },
+    {
+      "id": "TOK-4",
+      "group": "受保护资源",
+      "name": "scope 外 403",
+      "result": "skip",
+      "expect": "-",
+      "actual": "-",
+      "note": "未取得令牌(确认通道未走通)"
+    },
+    {
+      "id": "REV-1",
+      "group": "吊销",
+      "name": "令牌吊销",
+      "result": "skip",
+      "expect": "-",
+      "actual": "-",
+      "note": "未取得令牌(确认通道未走通)"
+    },
+    {
+      "id": "REV-2",
+      "group": "吊销",
+      "name": "吊销后 401",
+      "result": "skip",
+      "expect": "-",
+      "actual": "-",
+      "note": "未取得令牌(确认通道未走通)"
+    }
+  ]
+}

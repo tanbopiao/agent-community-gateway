@@ -26,6 +26,8 @@
 | [gateway/l3_gateway.py](gateway/l3_gateway.py) | L3 靶场预约网关：受邀节点预约、攻防重放调度、判分汇总、得分单本人可取。依赖节点注册表（[examples/external_nodes.sample.json](examples/external_nodes.sample.json) 为示例格式） |
 | [tools/stress_operator.py](tools/stress_operator.py) | 压测算子：selftest 判定线 → L1 吞吐基线 → L2 并发压测，配套 [constraint-runtime](https://github.com/tanbopiao/constraint-runtime) 使用（`--src` 指向其检出目录的 `src/`） |
 | [connector/ath-connector/](connector/ath-connector/) | 社区集成 · ATH 连接器：智能体侧接入网关的客户端封装，九步握手＋A2A v1.0 便捷通道，纯标准库（[SKILL.md](connector/ath-connector/SKILL.md) 为智能体使用说明） |
+| [tools/ath_selfcheck.py](tools/ath_selfcheck.py) | ATH 1.0 自助对齐工具：对任意网关一键自测（发现文档/注册/握手/授权确认/令牌吊销，含 8 项负例），输出 JSON 明细与自包含 HTML 报告页；报告样例见 [docs/自助对齐报告 20261202.md](docs/自助对齐报告%2020261202.md) |
+| [examples/ath_gateway_client.py](examples/ath_gateway_client.py) | 网关对接示例客户端：真实 HTTP 全流程（发现→注册→九步握手→授权→确认→令牌→受保护访问→吊销），内置确认环节两条设计内路径（503 未配置确认通道 / 403 待确认凭证）的处理指引；用法见 [examples/README.md](examples/README.md) |
 
 部署形态为网关模式：网关本机回环监听，经反向代理对外，后端服务零改动。配置经环境变量注入（`ATH_GATEWAY_DID`、`ATH_GATEWAY_ID`、`ATH_PUBLIC_BASE`、`L3_REGISTRY`、`L3_GATE_URL`、`L3_PORT` 等），默认值为通用占位。
 
