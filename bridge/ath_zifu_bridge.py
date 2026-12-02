@@ -42,7 +42,7 @@ def feed_record(rec: dict) -> None:
         entity="ath-gateway",
         kind="gateway:" + str(rec.get("event", "unknown")),
         payload=rec,
-        source="gateway-audit",
+        source="external",  # 紫府契约仅接受 internal/external；网关账本为外部投喂源
         scope="org",
     )
 
