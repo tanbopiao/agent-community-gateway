@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""ATH 网关功能测试套件 v1.3 —— 50 项核对题（评审锚点规范口径：客观项逐项附证据）
+"""ATH 网关功能测试套件 v1.4 —— 52 项核对题（评审锚点规范口径：客观项逐项附证据）
 
 用法: python3 tests/test_ath_gateway.py
 输出: 每项 PASS/FAIL 与证据行, 末尾汇总 50/50 或列出失败项。
@@ -549,6 +549,49 @@ def main():
               f"intact={v1res.get('intact')} anchored={v2res.get('anchored')} rc={v2.returncode}")
     finally:
         shutil.rmtree(tmp41, ignore_errors=True)
+
+    # T51 R1 整改核验 (2026-12-02): 限流拒绝审计采样——每 IP 每窗口仅首条超限写 rate_limited,
+    # 后续静默拒绝, 防止打满限流刷账本膨胀
+    tmp51 = tempfile.mkdtemp(prefix="ath-t51-")
+    p51 = start_server(env_extra={"ATH_RATE_LIMIT": "3", "ATH_DATA_DIR": tmp51}, data_dir=tmp51)
+    try:
+        time.sleep(0.3)
+        for _ in range(10):
+            call("POST", "/health", body={})  # 404 路径, 仅用于触发限流
+        ledger51 = os.path.join(tmp51, "audit.jsonl")
+        rl = [json.loads(l) for l in open(ledger51, encoding="utf-8").read().splitlines()
+              if l.strip() and json.loads(l).get("event") == "rate_limited"]
+        check("T51 限流拒绝审计采样", len(rl) == 1,
+              f"rate_limited_lines={len(rl)} (10 请求限 3, 期望仅首条超限记审计)")
+    finally:
+        p51.terminate()
+        shutil.rmtree(tmp51, ignore_errors=True)
+
+    # T52 R3 整改核验 (2026-12-02): 混合格式账本链尾恢复——旧格式记录在尾部时,
+    # 新记录仍接在最后一条带 hash 记录之后, 验链不断裂
+    tmp52 = tempfile.mkdtemp(prefix="ath-t52-")
+    try:
+        p52 = start_server(env_extra={"ATH_DATA_DIR": tmp52}, data_dir=tmp52)
+        time.sleep(0.3)
+        p52.terminate()
+        ledger52 = os.path.join(tmp52, "audit.jsonl")
+        with open(ledger52, "a", encoding="utf-8") as f:  # 追加旧格式记录(无 hash)至尾部
+            f.write(json.dumps({"ts": int(time.time()), "event": "legacy_tail"}, ensure_ascii=False) + "\n")
+        env52 = dict(os.environ, ATH_DATA_DIR=tmp52)
+        p52b = subprocess.Popen([sys.executable, GW, "19139"], env=env52,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            time.sleep(0.8)
+        finally:
+            p52b.terminate()
+            p52b.wait(timeout=5)
+        v = subprocess.run([sys.executable, GW, "--verify-audit", ledger52],
+                           env=env52, capture_output=True, text=True)
+        vres = json.loads(v.stdout.strip())
+        check("T52 混合格式账本链尾恢复", vres.get("intact") is True,
+              f"intact={vres.get('intact')} verified={vres.get('verified')} bad_line={vres.get('bad_line')}")
+    finally:
+        shutil.rmtree(tmp52, ignore_errors=True)
 
     ok = sum(1 for _, c, _ in results if c)
     print(f"\n== 汇总: {ok}/{len(results)} ==")

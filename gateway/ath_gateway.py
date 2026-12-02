@@ -77,17 +77,24 @@ _last_hash = GENESIS_HASH
 
 
 def _load_last_hash():
-    """启动时从既有账本末行恢复链尾; 旧格式(无 hash 字段)记录视为链前历史。"""
+    """启动时从既有账本恢复链尾; 旧格式(无 hash 字段)记录视为链前历史。
+    R3 整改(2026-12-02): 以最后一条带 hash 的记录恢复链尾——
+    旧格式记录位于账本尾部时不再退回创世值, 避免混合格式账本新链与既有链断裂。"""
     try:
         with open(AUDIT_FILE, "r", encoding="utf-8") as f:
             last = None
             for line in f:
                 line = line.strip()
-                if line:
-                    last = line
+                if not line:
+                    continue
+                try:
+                    rec = json.loads(line)
+                except Exception:
+                    continue
+                if rec.get("hash"):
+                    last = rec["hash"]
         if last:
-            rec = json.loads(last)
-            return rec.get("hash") or GENESIS_HASH
+            return last
     except Exception:
         pass
     return GENESIS_HASH
@@ -242,15 +249,26 @@ RATE_WINDOW = 60
 
 
 def rate_allow(ip):
-    """P2 修复: 每 IP 固定窗口限流, 超限返回 False。"""
+    """P2 修复: 每 IP 固定窗口限流, 超限返回 False。
+    R1 整改(2026-12-02): 超限拒绝若逐请求写审计, 攻击者打满限流仍可刷账本膨胀磁盘——
+    每 IP 每窗口仅首条超限写 rate_limited 审计, 后续静默拒绝。
+    返回 (是否放行, 是否记审计)。"""
     now = int(time.time())
     with STATE_LOCK:
-        win, cnt = State.rate.get(ip, [now, 0])
+        rec = State.rate.get(ip)
+        if rec is None:
+            win, cnt, audited = now, 0, False
+        elif len(rec) == 2:
+            win, cnt = rec
+            audited = False
+        else:
+            win, cnt, audited = rec
         if now - win >= RATE_WINDOW:
-            win, cnt = now, 0
+            win, cnt, audited = now, 0, False
         cnt += 1
-        State.rate[ip] = [win, cnt]
-    return cnt <= RATE_LIMIT
+        should_audit = cnt > RATE_LIMIT and not audited
+        State.rate[ip] = [win, cnt, audited or should_audit]
+    return cnt <= RATE_LIMIT, should_audit
 
 
 def b64url(data: bytes) -> str:
@@ -336,8 +354,10 @@ class Handler(BaseHTTPRequestHandler):
         # 不限流即可匿名刷账本膨胀磁盘; /health 豁免供探活
         if self.path != "/health":
             gc_state()
-            if not rate_allow(client_ip(self)):
-                audit("rate_limited", ip=client_ip(self), path=self.path)
+            allowed, audit_flag = rate_allow(client_ip(self))
+            if not allowed:
+                if audit_flag:  # R1 整改: 每窗口仅首条超限记审计
+                    audit("rate_limited", ip=client_ip(self), path=self.path)
                 return self._send(429, {"error": "too_many_requests"})
         if self.path == "/.well-known/ath.json":
             audit("discovery", ip=client_ip(self))
@@ -392,8 +412,10 @@ class Handler(BaseHTTPRequestHandler):
     # ---------- POST ----------
     def do_POST(self):
         gc_state()  # P2 修复: 过期状态清理
-        if not rate_allow(client_ip(self)):  # P2 修复: 端点限流
-            audit("rate_limited", ip=client_ip(self), path=self.path)
+        allowed, audit_flag = rate_allow(client_ip(self))  # P2 修复: 端点限流
+        if not allowed:
+            if audit_flag:  # R1 整改: 每窗口仅首条超限记审计
+                audit("rate_limited", ip=client_ip(self), path=self.path)
             return self._send(429, {"error": "too_many_requests"})
         try:
             req = self._body()
@@ -493,10 +515,11 @@ class Handler(BaseHTTPRequestHandler):
             if not client or not requested or not user_id:
                 return self._send(400, {"error": "invalid_request"})
             request_id = "req_" + secrets.token_hex(8)
-            State.pending_auth[request_id] = {
-                "client_did": client["did"], "user_id": user_id,
-                "requested": requested, "ts": now, "pre": pre,
-            }
+            with STATE_LOCK:  # R2 整改(2026-12-02): 状态表写入统一持锁, 与 P2/P5 并发口径一致
+                State.pending_auth[request_id] = {
+                    "client_did": client["did"], "user_id": user_id,
+                    "requested": requested, "ts": now, "pre": pre,
+                }
             audit("auth_request", request_id=request_id, client_did=client["did"],
                   scopes=requested, pre_auth=bool(pre))
             # 有预授权凭证且匹配 -> 视为用户已同意 (步骤7 由预授权覆盖)
@@ -527,7 +550,8 @@ class Handler(BaseHTTPRequestHandler):
                 if replayed:
                     audit("preauth_replay_rejected", request_id=request_id)
                     return self._send(409, {"error": "pre_authorization_replayed"})
-                State.pending_auth[request_id]["user_consented"] = requested
+                with STATE_LOCK:  # R2 整改: 状态表写入统一持锁
+                    State.pending_auth[request_id]["user_consented"] = requested
                 audit("preauth_accepted", request_id=request_id)
             return self._send(200, {"type": "authorization_confirmation_request",
                                     "request_id": request_id, "client_did": client["did"],
@@ -586,7 +610,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(403, {"error": "confirm_proof_required"})
             approved = req.get("approved", False)
             user_consented = req.get("scopes", pa["requested"]) if approved else []
-            pa["user_consented"] = user_consented
+            with STATE_LOCK:  # R2 整改(2026-12-02): 状态表写入统一持锁, 与 P2/P5 并发口径一致
+                pa["user_consented"] = user_consented
             final = intersect(pa["requested"], user_consented) if approved else []
             audit("auth_confirm", request_id=req.get("request_id"), approved=approved,
                   final_scopes=final)
