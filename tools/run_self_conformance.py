@@ -27,10 +27,10 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 GATEWAY = os.path.join(_HERE, "..", "gateway", "ath_gateway.py")
 SUITE_REPO = "https://github.com/tanbopiao/ath-conformance-suite.git"
 # 锁定套件版本：套件漂移不再自动进自证关，升级须显式更新此 SHA。
-# 当前锁定 a6075b2（令牌颁发携带客户端绑定证明，对齐网关 P7 整改），本地实测 13/13 全过。
+# 当前锁定 61c1a42（发现文档版本断言动态化，接受 0.1/0.2——对齐网关评审硬伤①修复后版本升 0.2），本地实测 13/13 全过。
 # 环境变量 SUITE_REF 可覆盖默认值，与工作流 env.SUITE_REF 同源，避免双处分叉。
 SUITE_REF = os.environ.get(
-    "SUITE_REF", "a6075b29600cfc7282ac300515ebe7d77f874fef")
+    "SUITE_REF", "61c1a4233056ba680b0f12eef0c0c32b66149da4")
 
 
 def wait_ready(url, proc, timeout=15):
