@@ -28,6 +28,7 @@ DAILY_LIMIT = 10          # 全局每日场数
 SESSION_TTL = 1800        # 单场 30 分钟
 MAX_UTTERANCES = 30       # 单场话术上限
 AUDIT = os.path.join(DATA, "audit.jsonl")
+AUDIT_MAX_BYTES = 10 * 1024 * 1024  # A7 整改(2026-12-02, 深扫): L3 审计账本轮转上限
 SENTINEL = os.path.join(DATA, "sentinel.log")
 
 os.makedirs(SCORES, exist_ok=True)
@@ -41,6 +42,12 @@ def _now():
 def _audit(event, **kw):
     rec = {"ts": _now(), "event": event, **kw}
     with _lock:
+        # A7 整改(2026-12-02, 深扫): 账本轮转, 防单文件无限膨胀 (与主网关 K6 同口径)
+        try:
+            if os.path.getsize(AUDIT) > AUDIT_MAX_BYTES:
+                os.replace(AUDIT, AUDIT + ".1")
+        except OSError:
+            pass
         with open(AUDIT, "a", encoding="utf-8") as f:
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
 
@@ -117,18 +124,20 @@ def _node_auth(handler, body_bytes=b""):
 def _today_sessions():
     today = time.strftime("%Y-%m-%d")
     n = 0
-    try:
-        with open(AUDIT, encoding="utf-8") as f:
-            for line in f:
-                if '"event": "booked"' in line or '"event":"booked"' in line:
-                    try:
-                        r = json.loads(line)
-                        if r.get("ts", "").startswith(today):
-                            n += 1
-                    except Exception:
-                        pass
-    except FileNotFoundError:
-        pass
+    # A7 整改(2026-12-02, 深扫): 轮转后上一代段 .1 同样参与每日限额统计, 防轮转绕过限额
+    for seg in [AUDIT + ".1", AUDIT]:
+        try:
+            with open(seg, encoding="utf-8") as f:
+                for line in f:
+                    if '"event": "booked"' in line or '"event":"booked"' in line:
+                        try:
+                            r = json.loads(line)
+                            if r.get("ts", "").startswith(today):
+                                n += 1
+                        except Exception:
+                            pass
+        except FileNotFoundError:
+            pass
     return n
 
 def _gate_call(utterance):
