@@ -1,0 +1,27 @@
+# ATH 网关 systemd 服务单元 (评审硬伤③修复: 服务化配置入仓)
+# 前置: pip install . 安装本包后, ath-gateway 命令行入口可用 (默认 /usr/local/bin/ath-gateway,
+#       venv 安装时按实际路径调整 ExecStart); 工作目录需预先创建。
+# 安装: cp deploy/ath-gateway.service /etc/systemd/system/ && systemctl daemon-reload && systemctl enable --now ath-gateway
+# 脚本直跑部署 (不经 pip): 将 ExecStart 改为 /usr/bin/python3 <仓路径>/gateway/ath_gateway.py 9303,
+#       两种部署路径二选一, 不要混用。
+[Unit]
+Description=ATH Community Trust Gateway (智能生态社区互信网关)
+After=network-online.target
+
+[Service]
+Type=simple
+# 建议专用低权用户运行: useradd -r -s /usr/sbin/nologin ath-gateway 并 chown 工作目录
+User=ath-gateway
+WorkingDirectory=/opt/ath-gateway
+# 数据落盘: 网关默认把密钥与状态库落在包目录 data/ 下, pip 升级重装会连同清除,
+# 故显式固定到工作目录 (目录需预先创建且属主为 ath-gateway)。
+Environment=ATH_DATA_DIR=/opt/ath-gateway/data
+# "-" 前缀: 密钥文件缺失不阻断启动 (Ed25519 种子与预授权密钥会自动生成落盘 keys.json)
+EnvironmentFile=-/opt/ath-gateway/.secrets/gateway.env
+ExecStart=/usr/local/bin/ath-gateway 9303
+Restart=always
+RestartSec=10
+MemoryMax=128M
+
+[Install]
+WantedBy=multi-user.target

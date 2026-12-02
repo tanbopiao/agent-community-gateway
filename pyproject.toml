@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ath-gateway"
+version = "0.2.0"
+description = "ATH 智能体可信握手协议网关 · 云端中枢接入件"
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "Apache-2.0" }
+authors = [{ name = "深圳市火斗技术服务有限公司" }]
+
+[project.scripts]
+ath-gateway = "gateway.ath_gateway:cli"
+
+[tool.setuptools]
+packages = ["gateway"]

@@ -1,0 +1,20 @@
+# ATH-紫府桥接 systemd 服务单元 (评审硬伤③修复: 服务化配置入仓)
+# 桥接脚本随仓分发 (bridge/ath_zifu_bridge.py), 不经 pip 打包; 部署时将脚本与网关同放工作目录
+# (默认 /opt/ath-gateway), 或按实际路径调整 WorkingDirectory 与 ExecStart。
+# 安装: cp deploy/ath-zifu-bridge.service /etc/systemd/system/ && systemctl daemon-reload && systemctl enable --now ath-zifu-bridge
+[Unit]
+Description=ATH-Zifu Bridge (网关账本接入紫府记忆层)
+After=ath-gateway.service
+
+[Service]
+Type=simple
+User=ath-gateway
+WorkingDirectory=/opt/ath-gateway
+Environment=ZIFU_HOME=/opt/ath-gateway/zifu-data
+ExecStart=/usr/bin/python3 /opt/ath-gateway/ath_zifu_bridge.py
+Restart=always
+RestartSec=10
+MemoryMax=64M
+
+[Install]
+WantedBy=multi-user.target
