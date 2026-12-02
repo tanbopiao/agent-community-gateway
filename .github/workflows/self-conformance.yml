@@ -8,6 +8,11 @@ on:
 permissions:
   contents: read
 
+env:
+  # 锁定一致性套件版本：套件漂移不再自动进自证关，升级须显式更新此 SHA。
+  # 当前锁定 a6075b2（令牌颁发携带客户端绑定证明，对齐网关 P7 整改），本地实测 13/13 全过。
+  SUITE_REF: a6075b29600cfc7282ac300515ebe7d77f874fef
+
 jobs:
   conformance:
     runs-on: ubuntu-latest
@@ -18,9 +23,11 @@ jobs:
         with:
           python-version: "3.11"
 
-      # 一致性套件为公开仓，匿名浅克隆；网关自己先过自家套件（自证）
+      # 一致性套件为公开仓，按锁定版本检出；网关自己先过自家套件（自证）
       - name: Checkout conformance suite
-        run: git clone --depth 1 https://github.com/tanbopiao/ath-conformance-suite.git /tmp/ath-conformance-suite
+        run: |
+          git clone --quiet https://github.com/tanbopiao/ath-conformance-suite.git /tmp/ath-conformance-suite
+          git -C /tmp/ath-conformance-suite checkout --quiet "$SUITE_REF"
 
       - name: Run self conformance
         run: |
