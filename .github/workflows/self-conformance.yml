@@ -4,6 +4,8 @@ on:
   workflow_dispatch: {}        # 支持手动触发
   push:
     branches: [main]
+  pull_request:                # PR 上也跑自证关，供合并必需检查取数
+    branches: [main]
 
 permissions:
   contents: read
