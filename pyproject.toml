@@ -16,3 +16,18 @@ ath-gateway = "gateway.ath_gateway:cli"
 
 [tool.setuptools]
 packages = ["gateway"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.coverage.run]
+source = ["gateway", "kernel", "zifu", "bridge"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = false
+exclude_also = [
+    "if __name__ == .__main__.:",
+]

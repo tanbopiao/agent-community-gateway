@@ -30,7 +30,7 @@ A 系列整改 (2026-12-02, 深扫稿):
 """
 import json, hmac, hashlib, secrets, time, os, sys, threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any, Optional
+from typing import Any, List, Optional, Tuple
 
 try:
     from . import did_oan  # 工物所 OpenAgenet did:oan 适配层 (包内相对导入)
@@ -131,15 +131,15 @@ audit_ledger.init_chain(AUDIT_FILE)
 GENESIS_HASH = audit_ledger.GENESIS_HASH
 
 
-def audit(event, **kw):
+def audit(event: str, **kw: Any) -> None:
     return audit_ledger.audit(AUDIT_FILE, event, **kw)
 
 
-def verify_audit_chain(path=None):
+def verify_audit_chain(path: Optional[str] = None) -> Tuple[bool, int, Optional[int]]:
     return audit_ledger.verify_audit_chain(path or AUDIT_FILE)
 
 
-def audit_tail(path=None):
+def audit_tail(path: Optional[str] = None) -> Tuple[str, int]:
     return audit_ledger.audit_tail(path or AUDIT_FILE)
 
 
@@ -214,7 +214,7 @@ STORE = state_store.StateStore(os.path.join(DATA_DIR, "state.db"))
 _cleared = STORE.handshakes_clear()
 
 
-def _revoked_segments():
+def _revoked_segments() -> List[str]:
     """A1 整改(2026-12-02, 深扫): 吊销重放跨段——轮转段中的
     token_revoked / agent_revoked 事件同样参与重放, 重启不丢。
     S1 整改(2026-12-03): 适配多代段链式接力——轮转段经 _segments_oldest_first
@@ -742,7 +742,7 @@ class Handler(BaseHTTPRequestHandler):
                 try:
                     import base64 as _b64
 
-                    def _d(s):
+                    def _d(s: str) -> dict:
                         return json.loads(_b64.urlsafe_b64decode(s + "=="))
                     att_header = _d(parts[0])
                     att_payload = _d(parts[1])
