@@ -73,14 +73,21 @@ def _save_index(idx: dict) -> None:
 
 
 def build_index() -> dict:
-    """增量构建：新事件追加进索引，返回索引元信息。"""
+    """增量构建：新事件追加进索引，返回索引元信息。
+    S6 整改(2026-12-03, 深扫稿 v0.2): 增量游标由 last_ts 改为事件指纹集合——
+    原「ts <= last_ts 即跳过」会漏掉同时间戳事件与乱序到达的更早事件；
+    指纹去重对写入顺序无单调假设。旧格式索引（无指纹游标）重建一次。"""
     idx = _load_index()
     docs = idx.get("docs", [])
-    last_ts = idx.get("last_ts", 0.0)
-    events = mm.read_events(since_ts=last_ts)
+    seen = idx.get("seen")
+    if seen is None:  # 旧格式索引: 重建, 换用指纹游标
+        docs, seen = [], []
+    seen_set = set(seen)
+    events = mm.read_events()
     added = 0
     for ev in events:
-        if float(ev.get("ts", 0)) <= last_ts and docs:
+        fp = mm.state_fingerprint(ev)
+        if fp in seen_set:
             continue
         text = _event_text(ev)
         grams = _fallback_embed(text)
@@ -91,10 +98,12 @@ def build_index() -> dict:
                      "session_id": ev.get("session_id"),
                      "agent_id": ev.get("agent_id"),
                      "user_id": ev.get("user_id")})
-        last_ts = max(last_ts, float(ev.get("ts", 0)))
+        seen_set.add(fp)
+        seen.append(fp)
         added += 1
     idx["docs"] = docs
-    idx["last_ts"] = last_ts
+    idx["seen"] = seen
+    idx.pop("last_ts", None)
     if added:
         _save_index(idx)
     return {"docs": len(docs), "added": added}
