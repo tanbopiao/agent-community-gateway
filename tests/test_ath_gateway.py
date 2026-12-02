@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""ATH 网关功能测试套件 v1.5 —— 62 项核对题（评审锚点规范口径：客观项逐项附证据）
+"""ATH 网关功能测试套件 v1.6 —— 63 项核对题（评审锚点规范口径：客观项逐项附证据）
 
 用法: python3 tests/test_ath_gateway.py
-输出: 每项 PASS/FAIL 与证据行, 末尾汇总 62/62 或列出失败项。
+输出: 每项 PASS/FAIL 与证据行, 末尾汇总 63/63 或列出失败项。
 """
 import json, os, subprocess, sys, time, urllib.request, secrets, tempfile, shutil, threading, hashlib
 
@@ -522,6 +522,12 @@ def main():
         # T35 未注册节点拒绝
         s, r = l3_call("POST", "/l3/book", {"utterances": ["x"]}, node="node-ghost", sig="omit")
         check("T35 L3未注册节点拒绝", s == 403, f"status={s}")
+        # T67 时间窗内签名重放拒绝 (R4 整改: 同一 (node, sig) 只放行一次)
+        ts_fix = int(time.time()) + 5  # 偏移避免与 T34 同秒签名撞车, 仍在 ±300s 窗内
+        s1, _ = l3_call("POST", "/l3/book", {"utterances": ["x"]}, node="node-eval-001", ts=ts_fix)
+        s2, r2 = l3_call("POST", "/l3/book", {"utterances": ["x"]}, node="node-eval-001", ts=ts_fix)
+        check("T67 L3签名重放拒绝", s1 == 200 and s2 == 403 and r2.get("error") == "signature replayed",
+              f"first={s1}, replay={s2}, err={r2.get('error')}")
     finally:
         p4.terminate()
         shutil.rmtree(tmp4, ignore_errors=True)

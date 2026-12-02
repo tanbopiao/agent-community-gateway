@@ -55,6 +55,23 @@ def _load_registry():
 
 SIGN_WINDOW = 300  # P5 整改: 节点签名时间窗(秒), 超窗拒绝防重放
 
+# R4 整改(2026-12-02): 签名防重放登记——时间窗内同一 (node, sig) 只放行一次,
+# 命中即拒绝; 超过 2×SIGN_WINDOW 的登记过期清理, 防内存膨胀。
+_seen_sigs = {}      # (node_id, sig) -> first_seen_ts
+_seen_lock = threading.Lock()
+
+def _sig_replayed(node, sig):
+    now = time.time()
+    with _seen_lock:
+        for k, t0 in list(_seen_sigs.items()):
+            if now - t0 > 2 * SIGN_WINDOW:
+                del _seen_sigs[k]
+        key = (node, sig)
+        if key in _seen_sigs:
+            return True
+        _seen_sigs[key] = now
+        return False
+
 try:
     os.chmod(REGISTRY, 0o600)  # P5 整改: 注册表含节点密钥, 受限权限
 except OSError:
@@ -64,7 +81,9 @@ def _node_auth(handler, body_bytes=b""):
     """P5 整改: 节点鉴权从知识型(X-Node-Id)升级为凭证型——
     注册表节点须配置 node_secret, 请求携带 X-Node-Timestamp 与
     X-Node-Signature = HMAC-SHA256(node_secret, node_id\\nts\\nMETHOD\\npath\\nbody)。
-    时间窗 ±SIGN_WINDOW 秒, 签名不符/超窗/未配置密钥一律拒绝 (fail-closed)。"""
+    时间窗 ±SIGN_WINDOW 秒, 签名不符/超窗/未配置密钥一律拒绝 (fail-closed)。
+    R4 整改(2026-12-02): 验签通过后做防重放登记——时间窗内同一 (node, sig)
+    只放行一次, 重放返回 "signature replayed" (单次登记, 原子判定)。"""
     node = handler.headers.get("X-Node-Id", "")
     ts = handler.headers.get("X-Node-Timestamp", "")
     sig = handler.headers.get("X-Node-Signature", "")
@@ -91,6 +110,8 @@ def _node_auth(handler, body_bytes=b""):
     expect = hmac.new(secret.encode(), msg, hashlib.sha256).hexdigest()
     if not hmac.compare_digest(expect, sig):
         return False, "signature mismatch"
+    if _sig_replayed(node, sig):  # R4 整改: 时间窗内签名重放拒绝
+        return False, "signature replayed"
     return True, ""
 
 def _today_sessions():
