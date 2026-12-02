@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import os
+import secrets
 
 import memory_machine as mm
 
@@ -90,7 +91,11 @@ def replace_fact(old_id: str, new_statement: str, reason: str,
         raise ValueError(f"replace 拒绝：fact_id={old_id} 不存在")
     if state[old_id]["status"] != "active":
         raise ValueError(f"replace 拒绝：fact_id={old_id} 当前 status={state[old_id]['status']}，只有 active 事实可改口")
-    new_id = f"{old_id}.r{sum(1 for e in _load_all() if e.get('old_id') == old_id) + 1}"
+    # S5 整改(2026-12-03, 深扫稿 v0.2): new_id 加随机后缀——并发改口不再生成
+    # 重复 fact_id（原按计数生成, 两个并发 replace 同 old_id 会算出同一 new_id,
+    # 违反契约2「重复写即错」）。
+    new_id = (f"{old_id}.r{sum(1 for e in _load_all() if e.get('old_id') == old_id) + 1}"
+              f"-{secrets.token_hex(3)}")
     ev = mm.record(entity=entity, kind="fact_replace",
                    payload={"old_id": old_id, "new_id": new_id, "reason": reason})
     entry = _append({
