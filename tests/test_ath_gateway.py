@@ -80,9 +80,9 @@ def main():
         # T4 非法 DID 拒绝
         s, r = call("POST", "/ath/handshake/init", {"client_did": "did:bad:x", "nonce": "n1"})
         check("T4 非法DID握手拒绝", s == 400, f"status={s}")
-        # T5 nonce 重放拒绝（P2 修复项）
+        # T5 nonce 重放拒绝（P2 修复项；2026-12-02 收紧 401→409）
         s, r = call("POST", "/ath/handshake/init", {"client_did": did, "nonce": nonce_a})
-        check("T5 nonce重放拒绝", s == 401 and r.get("error") == "nonce_replayed", f"status={s} err={r.get('error')}")
+        check("T5 nonce重放拒绝", s == 409 and r.get("error") == "nonce_replayed", f"status={s} err={r.get('error')}")
         # T6 身份证明正确通过
         proof = _h.new(sec.encode(), nonce_b.encode(), _hl.sha256).hexdigest()
         s, r = call("POST", "/ath/handshake/verify", {"hs_id": hs_id, "client_id": cid, "proof": proof})
