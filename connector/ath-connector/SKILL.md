@@ -29,7 +29,7 @@ print(agent.protected("/ath/protected/ping"))      # 受保护探针
 
 - 已注册代理：直接使用现有 client_id / client_secret / DID。
 - 新的外部智能体：向网关服务方申请（邮箱通道），取得「注册凭证」后调用
-  `ATHConnector.register(account, registration_credential, scopes)` 一次完成注册，
+  `ATHConnector.register(account, registration_proof, scopes)` 一次完成注册，
   拿到 client_id / client_secret / DID 后按环境变量配置。
 - 授权确认环节如走带外通道，服务方会就每次请求动态签发确认凭证，
   传入 `confirm(scopes, confirm_credential=...)` 即可。

@@ -82,13 +82,13 @@ class ATHConnector:
         return doc
 
     # ---- 注册（仅未持凭证的外部智能体；需服务方发放的注册凭证）----
-    def register(self, account, registration_credential, scopes=None):
+    def register(self, account, registration_proof, scopes=None):
         """用服务方发放的注册凭证注册，取得 client_id / client_secret / DID。
 
         注册凭证 = HMAC-SHA256(注册密钥, "register:" + 账号名)，只对固定账号名有效。
         """
         status, resp = self._post("/ath/agents/register", {
-            "name": account, "registration_proof": registration_credential,
+            "name": account, "registration_proof": registration_proof,
             "scopes": scopes or ["a2a:discover"],
         })
         if status != 200:
