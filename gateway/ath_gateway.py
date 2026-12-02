@@ -15,6 +15,12 @@ K 系列整改 (2026-12-02, 深扫稿内核级缺陷修复):
       K6 限流审计按 IP 聚合+账本轮转: 消除写放大
       K7 状态写入统一过锁; K8 令牌颁发检查与置位同锁, 并发不重复颁发
       K9 启动可选验链 fail-closed (ATH_AUDIT_VERIFY_ON_START=1)
+A 系列整改 (2026-12-02, 深扫稿):
+      A1 账本轮转跨段: 验链/链尾导出/吊销重放均跨 .1 段——轮转+重启后
+         已吊销接入方不再重新握手成功、健康账本不再被 K9 误判裂链拒启动
+      A2 接入方吊销即时失效存量令牌 (verify_token 校验 revoked_dids)
+      A4 POST 统一异常兜底 (镜像 GET 的 M4 口径, 未预期异常返回 400 不再断连)
+      A7 jti 吊销名单有界化 (吊销时刻登记, gc 按 2×TOKEN_TTL 清理)
 """
 import json, hmac, hashlib, secrets, time, os, sys, threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -141,42 +147,58 @@ class State:
     handshakes = {}   # hs_id -> {client_did, nonce_a, ts}
     pending_auth = {} # request_id -> {client_did, user_id, requested, ts}
     revoked = set()   # jti 吊销名单 (ATH 2.0 对照项: 启动时从审计账本重放恢复, 重启不丢)
+    revoked_at = {}   # A7 整改(2026-12-02, 深扫): jti -> 吊销时刻, 供 gc 按 2×TTL 清理, 名单有界
     used_nonces = {}  # P2 修复: nonce_a -> ts, 防重放 (单次有效)
     used_preauth = {} # P8 整改: 预授权凭证 -> ts, 单次有效, 窗口内重放拒绝
     used_registrations = {}  # K2 整改: 注册凭证键(name:ts) -> ts, 单次有效
     rate = {}         # P2 修复: ip -> [window_start, count], 端点限流
     revoked_agents = set()  # K5 整改: 已吊销 client_id (启动时从账本重放恢复)
+    revoked_dids = set()    # A2 整改(2026-12-02, 深扫): 已吊销接入方 DID——verify_token
+                            # 据此即时拒绝存量令牌, 吊销不再有 1 小时令牌剩余有效期窗口
+
+
+def _revoked_segments():
+    """A1 整改(2026-12-02, 深扫): 吊销重放跨段——轮转后上一代段 .1 中的
+    token_revoked / agent_revoked 事件同样参与重放, 重启不丢。"""
+    return audit_ledger._segments(AUDIT_FILE)
 
 
 def _load_revoked() -> set:
     """ATH 2.0 对照项(2026-12-01): 吊销名单账本重放。
     启动时重放审计账本, 从 token_revoked 事件恢复令牌吊销名单、从 agent_revoked
     事件恢复接入方吊销名单 (K5 整改)——重启后吊销状态不丢, 无需人工确认。
+    A1 整改(2026-12-02, 深扫): 跨段重放——先重放上一代段 .1 再重放当前段,
+    轮转+重启后已吊销接入方不再重新握手成功、旧令牌不再放行。
     旧格式记录(无 hash 字段)同样参与重放; 吊销为单调操作, 无需回滚。"""
     restored = 0
-    try:
-        with open(AUDIT_FILE, "r", encoding="utf-8") as f:
-            for line in f:
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    rec = json.loads(line)
-                except Exception:
-                    continue
-                if rec.get("event") == "token_revoked" and rec.get("jti"):
-                    if rec["jti"] not in State.revoked:
-                        State.revoked.add(rec["jti"])
-                        restored += 1
-                elif rec.get("event") == "agent_revoked" and rec.get("client_id"):
-                    # K5 整改: 接入方级吊销重放
-                    if rec["client_id"] not in State.revoked_agents:
-                        State.revoked_agents.add(rec["client_id"])
-                        restored += 1
-    except FileNotFoundError:
-        pass
-    except Exception:
-        pass  # 账本缺失或损坏时不阻断启动, 名单退化为空(与旧版行为一致)
+    for seg in _revoked_segments():
+        try:
+            with open(seg, "r", encoding="utf-8") as f:
+                for line in f:
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        rec = json.loads(line)
+                    except Exception:
+                        continue
+                    if rec.get("event") == "token_revoked" and rec.get("jti"):
+                        if rec["jti"] not in State.revoked:
+                            State.revoked.add(rec["jti"])
+                            State.revoked_at[rec["jti"]] = rec.get("ts", 0)  # A7 整改: 记录吊销时刻
+                            restored += 1
+                    elif rec.get("event") == "agent_revoked" and rec.get("client_id"):
+                        # K5 整改: 接入方级吊销重放; A2 整改: 同步恢复 DID 名单
+                        if rec["client_id"] not in State.revoked_agents:
+                            State.revoked_agents.add(rec["client_id"])
+                            restored += 1
+                        if rec.get("did") and rec["did"] not in State.revoked_dids:
+                            State.revoked_dids.add(rec["did"])
+                            restored += 1
+        except FileNotFoundError:
+            pass
+        except Exception:
+            pass  # 账本缺失或损坏时不阻断启动, 名单退化为空(与旧版行为一致)
     return restored
 
 
@@ -205,6 +227,11 @@ def gc_state(now: Optional[int] = None) -> None:
         # K2 整改: 注册防重放登记过期清理
         for k in [k for k, ts in State.used_registrations.items() if now - ts > REGISTRATION_TTL]:
             State.used_registrations.pop(k, None)
+        # A7 整改(2026-12-02, 深扫): jti 吊销名单有界化——超过 2×TOKEN_TTL 的吊销登记
+        # 清理(对应令牌早已过期, 保留无安全意义), set 与时刻表同步清理
+        for j in [j for j, ts in State.revoked_at.items() if now - ts > 2 * TOKEN_TTL]:
+            State.revoked_at.pop(j, None)
+            State.revoked.discard(j)
 
 
 RATE_LIMIT = int(os.environ.get("ATH_RATE_LIMIT", "120"))  # 每 IP 每窗口(60s) POST 上限
@@ -278,6 +305,10 @@ def verify_token(token: Optional[str]) -> tuple:
         return None, "malformed"
     if payload.get("jti") in State.revoked:
         return None, "revoked"
+    # A2 整改(2026-12-02, 深扫): 接入方吊销即时作用于存量令牌——
+    # 已吊销接入方的未过期令牌同样拒绝, 不再有 1 小时剩余有效期窗口
+    if payload.get("agent_did") in State.revoked_dids:
+        return None, "agent_revoked"
     if payload.get("exp", 0) < time.time():
         return None, "expired"
     return payload, None
@@ -407,8 +438,16 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(503, {"error": "server_busy"})
             except Exception:
                 return
+        # A4 整改(2026-12-02, 深扫): POST 路径统一异常兜底, 镜像 GET 的 M4 口径——
+        # 未预期异常(如畸形 scopes 类型)返回 400, 不再无响应断连
         try:
             self._do_post_impl()
+        except Exception:
+            audit("post_unhandled_error", path=self.path)
+            try:
+                self._send(400, {"error": "invalid_request"})
+            except Exception:
+                pass
         finally:
             _CONN_SEM.release()
 
@@ -641,6 +680,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(403, {"error": "forbidden"})
             with STATE_LOCK:
                 State.revoked_agents.add(target)
+                State.revoked_dids.add(payload["agent_did"])  # A2 整改: 存量令牌即时失效
             audit("agent_revoked", client_id=target, did=payload["agent_did"])
             return self._send(200, {"ok": True, "revoked": target,
                                     "note": "接入方凭证已吊销, 须重新注册"})
@@ -737,6 +777,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(401, {"error": "unauthorized", "detail": err})
             with STATE_LOCK:  # K7 整改: 状态写入统一过锁
                 State.revoked.add(payload["jti"])
+                State.revoked_at[payload["jti"]] = int(time.time())  # A7 整改: 记录吊销时刻供 gc
             audit("token_revoked", jti=payload["jti"], agent=payload["agent_did"])
             return self._send(200, {"ok": True})
 
