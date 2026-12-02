@@ -60,7 +60,8 @@ def load_json(path, default):
 
 
 def save_json(path, obj):
-    tmp = path + ".tmp"
+    # P9 整改: 唯一临时文件名, 防并发写同一 .tmp 交错损坏
+    tmp = path + "." + secrets.token_hex(4) + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(obj, f, ensure_ascii=False, indent=2)
     os.replace(tmp, path)
@@ -182,6 +183,7 @@ class State:
     pending_auth = {} # request_id -> {client_did, user_id, requested, ts}
     revoked = set()   # jti 吊销名单 (ATH 2.0 对照项: 启动时从审计账本重放恢复, 重启不丢)
     used_nonces = {}  # P2 修复: nonce_a -> ts, 防重放 (单次有效)
+    used_preauth = {} # P8 整改: 预授权凭证 -> ts, 单次有效, 窗口内重放拒绝
     rate = {}         # P2 修复: ip -> [window_start, count], 端点限流
 
 
@@ -227,6 +229,9 @@ def gc_state(now=None):
             State.pending_auth.pop(rid, None)
         for n in [k for k, ts in State.used_nonces.items() if now - ts > HANDSHAKE_TTL]:
             State.used_nonces.pop(n, None)
+        # P8 整改: 预授权登记过期清理, 不按凭证无限累积
+        for p in [k for k, ts in State.used_preauth.items() if now - ts > PREAUTH_TTL]:
+            State.used_preauth.pop(p, None)
         # P3 整改: 限流窗口过期即清理, State.rate 不按 IP 无限累积
         for ip in [k for k, v in State.rate.items() if now - v[0] >= RATE_WINDOW]:
             State.rate.pop(ip, None)
@@ -327,6 +332,13 @@ class Handler(BaseHTTPRequestHandler):
                 pass
 
     def _do_get_impl(self):
+        # P9 整改(2026-12-02): GET 端点同样限流——发现端点每请求写一条审计,
+        # 不限流即可匿名刷账本膨胀磁盘; /health 豁免供探活
+        if self.path != "/health":
+            gc_state()
+            if not rate_allow(client_ip(self)):
+                audit("rate_limited", ip=client_ip(self), path=self.path)
+                return self._send(429, {"error": "too_many_requests"})
         if self.path == "/.well-known/ath.json":
             audit("discovery", ip=client_ip(self))
             return self._send(200, {
@@ -499,9 +511,22 @@ class Handler(BaseHTTPRequestHandler):
                 if abs(now - issued_at) > PREAUTH_TTL:
                     audit("preauth_rejected", request_id=request_id, reason="expired")
                     return self._send(401, {"error": "pre_authorization_expired"})
-                if not hmac.compare_digest(pre, sign("preauth:" + client["did"] + ":" + user_id + ":" + str(issued_at))):
+                # P8 整改(2026-12-02): 预授权凭证绑定 scope 清单且单次有效——
+                # 签名覆盖排序后的 scope, 重放换其他 scope 即签名不符;
+                # 同一凭证受理一次后登记, 窗口内重放同 scope 也拒绝
+                scope_key = ",".join(sorted(requested))
+                if not hmac.compare_digest(pre, sign("preauth:" + client["did"] + ":" + user_id + ":" + str(issued_at) + ":" + scope_key)):
                     audit("preauth_rejected", request_id=request_id, reason="signature_mismatch")
                     return self._send(401, {"error": "pre_authorization_invalid"})
+                with STATE_LOCK:
+                    if pre in State.used_preauth:
+                        replayed = True
+                    else:
+                        State.used_preauth[pre] = now
+                        replayed = False
+                if replayed:
+                    audit("preauth_replay_rejected", request_id=request_id)
+                    return self._send(409, {"error": "pre_authorization_replayed"})
                 State.pending_auth[request_id]["user_consented"] = requested
                 audit("preauth_accepted", request_id=request_id)
             return self._send(200, {"type": "authorization_confirmation_request",
@@ -535,7 +560,8 @@ class Handler(BaseHTTPRequestHandler):
             with STATE_LOCK:
                 AGENTS[cid] = {"did": did, "name": name, "client_secret": client_secret,
                                "scopes": scopes, "created_at": now}
-            save_json(AGENTS_FILE, AGENTS)
+                # P9 整改: 落盘与状态表同锁, 防并发注册交错写
+                save_json(AGENTS_FILE, AGENTS)
             audit("agent_registered", client_id=cid, did=did, scopes=scopes)
             return self._send(200, {"type": "registration_result", "client_id": cid,
                                     "did": did, "client_secret": client_secret,
@@ -578,6 +604,19 @@ class Handler(BaseHTTPRequestHandler):
             pa = State.pending_auth.get(req.get("request_id", ""))
             if not pa or now - pa["ts"] > AUTH_TTL or not pa.get("user_consented"):
                 return self._send(401, {"error": "authorization_required"})
+            # P7 整改(2026-12-02): 令牌颁发绑定客户端身份——须持 client_id 及
+            # 对 request_id 的 client_secret 证明, 防止凭泄露的 request_id 截取令牌
+            client = AGENTS.get(req.get("client_id", ""))
+            client_proof = req.get("client_proof", "")
+            if not client or client["did"] != pa["client_did"] or not client_proof:
+                audit("token_client_mismatch", request_id=req.get("request_id"))
+                return self._send(401, {"error": "client_verification_failed"})
+            expect_proof = hmac.new(client["client_secret"].encode(),
+                                    ("token:" + req["request_id"]).encode(),
+                                    hashlib.sha256).hexdigest()
+            if not hmac.compare_digest(expect_proof, client_proof):
+                audit("token_client_mismatch", request_id=req["request_id"])
+                return self._send(401, {"error": "client_verification_failed"})
             final = intersect(pa["requested"], pa["user_consented"])
             if not final:
                 return self._send(403, {"error": "empty_scope_intersection"})
@@ -602,7 +641,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def seed_default_agent():
-    if os.environ.get("ATH_SEED_DEMO", "1") != "1":  # P3 整改: 置 0 可关闭示例接入方自动播种
+    if os.environ.get("ATH_SEED_DEMO", "0") != "1":  # P3 整改: 默认不播种, 仅显式置 1 时播种示例接入方
         return
     if AGENTS:
         return
