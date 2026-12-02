@@ -22,5 +22,21 @@
     "fingerprint": "All-Hands-AI/OpenHands|持续观察，暂不建议动作",
     "action": "持续观察，暂不建议动作",
     "status": "pending"
+  },
+  {
+    "ts": "2026-12-02T17:44:42.514394+08:00",
+    "repo": "tanbopiao/constraint-runtime",
+    "score": 5,
+    "fingerprint": "tanbopiao/constraint-runtime|持续观察，暂不建议动作",
+    "action": "持续观察，暂不建议动作",
+    "status": "pending"
+  },
+  {
+    "ts": "2026-12-02T17:44:42.514735+08:00",
+    "repo": "langchain-ai/langchain",
+    "score": 5,
+    "fingerprint": "langchain-ai/langchain|持续观察，暂不建议动作",
+    "action": "持续观察，暂不建议动作",
+    "status": "pending"
   }
 ]
