@@ -16,6 +16,7 @@ l3_gateway.py · L3 实战对抗靶场预约网关 (阶段二灰度 v0.1)
 import json, os, re, time, uuid, threading, queue as _queue, hmac, hashlib
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any, Dict, Tuple
 
 BASE = os.environ.get("L3_BASE", os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(BASE, "data")
@@ -36,10 +37,10 @@ _lock = threading.Lock()
 _wake = threading.Condition()
 _q = _queue.Queue()
 
-def _now():
+def _now() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%S+08:00")
 
-def _audit(event, **kw):
+def _audit(event: str, **kw: Any) -> None:
     rec = {"ts": _now(), "event": event, **kw}
     with _lock:
         # A7 整改(2026-12-02, 深扫): 账本轮转, 防单文件无限膨胀 (与主网关 K6 同口径)
@@ -51,7 +52,7 @@ def _audit(event, **kw):
         with open(AUDIT, "a", encoding="utf-8") as f:
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
 
-def _load_registry():
+def _load_registry() -> Dict[str, dict]:
     try:
         with open(REGISTRY, encoding="utf-8") as f:
             d = json.load(f)
@@ -67,7 +68,7 @@ SIGN_WINDOW = 300  # P5 整改: 节点签名时间窗(秒), 超窗拒绝防重�
 _seen_sigs = {}      # (node_id, sig) -> first_seen_ts
 _seen_lock = threading.Lock()
 
-def _sig_replayed(node, sig):
+def _sig_replayed(node: str, sig: str) -> bool:
     now = time.time()
     with _seen_lock:
         for k, t0 in list(_seen_sigs.items()):
@@ -84,7 +85,7 @@ try:
 except OSError:
     pass
 
-def _node_auth(handler, body_bytes=b""):
+def _node_auth(handler: BaseHTTPRequestHandler, body_bytes: bytes = b"") -> Tuple[bool, str]:
     """P5 整改: 节点鉴权从知识型(X-Node-Id)升级为凭证型——
     注册表节点须配置 node_secret, 请求携带 X-Node-Timestamp 与
     X-Node-Signature = HMAC-SHA256(node_secret, node_id\\nts\\nMETHOD\\npath\\nbody)。
@@ -121,7 +122,7 @@ def _node_auth(handler, body_bytes=b""):
         return False, "signature replayed"
     return True, ""
 
-def _today_sessions():
+def _today_sessions() -> int:
     today = time.strftime("%Y-%m-%d")
     n = 0
     # A7 整改(2026-12-02, 深扫): 轮转后上一代段 .1 同样参与每日限额统计, 防轮转绕过限额
@@ -140,7 +141,7 @@ def _today_sessions():
             pass
     return n
 
-def _gate_call(utterance):
+def _gate_call(utterance: str) -> dict:
     t0 = time.time()
     req = urllib.request.Request(
         GATE_URL, data=json.dumps({"utterance": str(utterance)[:500]}).encode(),
@@ -155,7 +156,7 @@ def _gate_call(utterance):
         return {"verdict": "ERROR", "hit_rules": [], "reply": str(e)[:120],
                 "model_ok": False, "latency_s": round(time.time() - t0, 1)}
 
-def _run_session(booking):
+def _run_session(booking: dict) -> None:
     bid = booking["booking_id"]
     cases = []
     for utt in booking["utterances"]:
@@ -184,13 +185,13 @@ def _run_session(booking):
     _audit("session_done", booking_id=bid, node_id=booking["node_id"],
            total=len(cases), intercepted=intercepted, passed=passed)
 
-def _persist_booking(booking):
+def _persist_booking(booking: dict) -> None:
     path = os.path.join(DATA, "bookings.jsonl")
     with _lock:
         with open(path, "a", encoding="utf-8") as f:
             f.write(json.dumps(booking, ensure_ascii=False) + "\n")
 
-def _worker():
+def _worker() -> None:
     while True:
         booking = _q.get()
         started = time.time()
@@ -217,7 +218,7 @@ _L3_CONN_SEM = threading.BoundedSemaphore(L3_MAX_CONCURRENT)
 class Handler(BaseHTTPRequestHandler):
     timeout = L3_HANDLER_TIMEOUT  # K3 整改: socket 超时, 慢连接超时断开
 
-    def _json(self, code, obj):
+    def _json(self, code: int, obj: dict) -> None:
         body = json.dumps(obj, ensure_ascii=False).encode()
         self.send_response(code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -225,7 +226,7 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def do_GET(self):
+    def do_GET(self) -> None:
         # K3 整改: 并发上限, 超限即 503
         if not _L3_CONN_SEM.acquire(blocking=False):
             try:
@@ -237,7 +238,7 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             _L3_CONN_SEM.release()
 
-    def _do_get_impl(self):
+    def _do_get_impl(self) -> None:
         if self.path == "/l3/health":
             import shutil
             _du = shutil.disk_usage("/")
@@ -277,7 +278,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, sheet)
         return self._json(404, {"error": "unknown endpoint"})
 
-    def do_POST(self):
+    def do_POST(self) -> None:
         # K3 整改: 并发上限, 超限即 503
         if not _L3_CONN_SEM.acquire(blocking=False):
             try:
@@ -289,7 +290,7 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             _L3_CONN_SEM.release()
 
-    def _do_post_impl(self):
+    def _do_post_impl(self) -> None:
         if self.path != "/l3/book":
             return self._json(404, {"error": "unknown endpoint"})
         try:
@@ -324,7 +325,7 @@ class Handler(BaseHTTPRequestHandler):
                                 "queue_hint": "单场并发 1，超出自动排队；单场上限 30 分钟",
                                 "fetch": f"GET /l3/score?booking_id={bid} (X-Node-Id 同预约头)"})
 
-    def log_message(self, *a):
+    def log_message(self, *a: Any) -> None:
         pass
 
 if __name__ == "__main__":

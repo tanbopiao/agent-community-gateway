@@ -217,11 +217,68 @@ def fi4_malformed_and_ratelimit(tmp):
         stop_gw(p)
 
 
+def fi5_expired_and_forged_token(tmp):
+    """注入: 过期令牌 / 伪造签名令牌。预期: 401 显式拒绝, 服务不崩。"""
+    import base64
+    import hashlib
+    import hmac as _h
+
+    p = start_gw(tmp)
+    try:
+        agent = get_demo_agent(tmp)
+        did = agent["did"]
+        keys = json.load(open(os.path.join(tmp, "keys.json"), encoding="utf-8"))
+
+        def _legacy(payload):
+            body = base64.urlsafe_b64encode(
+                json.dumps(payload, sort_keys=True).encode()).decode().rstrip("=")
+            return "ath_" + body + "." + _h.new(
+                keys["server_secret"].encode(), body.encode(), hashlib.sha256).hexdigest()
+
+        now = int(time.time())
+        expired = _legacy({"agent_did": did, "user_id": "u-exp",
+                           "scopes": ["a2a:discover"], "iat": now - 7200,
+                           "exp": now - 3600, "jti": secrets.token_hex(8)})
+        s, r = call("GET", "/ath/protected/discover", token=expired)
+        assert s == 401 and r.get("detail") == "expired", f"过期令牌应拒绝: {s} {r}"
+
+        forged = _legacy({"agent_did": did, "user_id": "u-fg",
+                          "scopes": ["a2a:discover"], "iat": now,
+                          "exp": now + 3600, "jti": secrets.token_hex(8)})
+        forged = forged[:-1] + ("0" if forged[-1] != "0" else "1")
+        s, r = call("GET", "/ath/protected/discover", token=forged)
+        assert s == 401 and r.get("detail") == "bad_signature", f"伪造签名应拒绝: {s} {r}"
+
+        s, _ = call("GET", "/health")
+        assert s == 200, "令牌拒绝后服务应仍健康"
+        return "过期令牌 expired; 伪造签名 bad_signature; 服务健康"
+    finally:
+        stop_gw(p)
+
+
+def fi6_serial_nonce_replay(tmp):
+    """注入: 串行重放同一握手 nonce。预期: 首次受理, 二次 409 nonce_replayed。"""
+    p = start_gw(tmp)
+    try:
+        agent = get_demo_agent(tmp)
+        did = agent["did"]
+        nonce = secrets.token_hex(16)
+        s1, _ = call("POST", "/ath/handshake/init", {"client_did": did, "nonce": nonce})
+        s2, r2 = call("POST", "/ath/handshake/init", {"client_did": did, "nonce": nonce})
+        assert s1 == 200, f"首次受理应 200: {s1}"
+        assert s2 == 409 and r2.get("error") == "nonce_replayed", f"串行重放应 409: {s2} {r2}"
+        return "同 nonce 二次握手 409 nonce_replayed"
+    finally:
+        stop_gw(p)
+
+
 CASES = [
     ("FI1 重启后吊销名单恢复", fi1_restart_revocation_persist),
     ("FI2 账本篡改可发现", fi2_ledger_tamper_detected),
     ("FI3 并发重放仅一次受理", fi3_concurrent_replay),
     ("FI4 畸形输入与限流", fi4_malformed_and_ratelimit),
+    ("FI5 过期与伪造签名令牌拒绝", fi5_expired_and_forged_token),
+    ("FI6 串行 nonce 重放拒绝", fi6_serial_nonce_replay),
 ]
 
 

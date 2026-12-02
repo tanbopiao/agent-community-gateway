@@ -90,6 +90,35 @@ def main():
     except ImportError:
         check("E4 纯标准库与 cryptography 签名一致", True, "cryptography 不可用, 跳过交叉验证")
 
+    # E4b-E4i: 强制纯标准库回退路径 (cryptography 可用时上面 E1-E3 走的是库路径,
+    # 必须显式关闭 _HAVE_CRYPTO 才能覆盖缺库回退分支; 含 R/S 翻转、短签名、错钥拒签,
+    # 并与库路径逐字节比对公钥与签名)。
+    _orig_have = ed25519_fast._HAVE_CRYPTO
+    try:
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import (
+            Ed25519PrivateKey as _RefPriv,
+        )
+        ed25519_fast._HAVE_CRYPTO = False
+        p_seed = secrets.token_bytes(32)
+        p_msg = secrets.token_bytes(64)
+        p_pub = ed25519_fast.public_from_seed(p_seed)
+        p_sig = ed25519_fast.sign(p_seed, p_msg)
+        check("E4b 回退路径签名验签闭环", ed25519_fast.verify(p_pub, p_msg, p_sig))
+        check("E4c 回退路径篡改消息拒签", not ed25519_fast.verify(p_pub, p_msg + b"x", p_sig))
+        check("E4d 回退路径错误公钥拒签", not ed25519_fast.verify(secrets.token_bytes(32), p_msg, p_sig))
+        b = bytearray(p_sig); b[0] ^= 1
+        check("E4e 回退路径翻转R拒签", not ed25519_fast.verify(p_pub, p_msg, bytes(b)))
+        b = bytearray(p_sig); b[32] ^= 1
+        check("E4f 回退路径翻转S拒签", not ed25519_fast.verify(p_pub, p_msg, bytes(b)))
+        check("E4g 回退路径短签名拒签", not ed25519_fast.verify(p_pub, p_msg, p_sig[:60]))
+        _ref = _RefPriv.from_private_bytes(p_seed)
+        check("E4h 回退路径公钥与库一致", p_pub == _ref.public_key().public_bytes_raw())
+        check("E4i 回退路径签名与库一致", p_sig == _ref.sign(p_msg))
+    except ImportError:
+        check("E4b 回退路径交叉比对", True, "cryptography 不可用, 跳过库侧比对")
+    finally:
+        ed25519_fast._HAVE_CRYPTO = _orig_have
+
     # ---------- 令牌 Ed25519 + 旧 HMAC 兼容 ----------
     tmp = tempfile.mkdtemp(prefix="ath-ed-")
     p = start_gw(tmp)

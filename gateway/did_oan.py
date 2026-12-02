@@ -18,6 +18,7 @@ import json
 import os
 import re
 import urllib.request
+from typing import Dict, Optional, Tuple
 
 OAN_METHOD = "oan"
 # 对齐 oan-sdk-ts OAN_DID_ID_RE: 5 位 base58 路由码 + 32 位 base58 后缀码
@@ -44,7 +45,7 @@ class DidOanError(ValueError):
     """did:oan 语法或语义错误; str(err) 为机器可读错误码。"""
 
 
-def parse_did_oan(value):
+def parse_did_oan(value: str) -> Dict[str, Optional[str]]:
     """解析 did:oan 标识符, 返回 {id, routing_code, suffix_code, subject_type}。
     语法不符抛 DidOanError("did_method_mismatch" | "invalid_did")。"""
     if not isinstance(value, str):
@@ -66,13 +67,13 @@ def parse_did_oan(value):
     }
 
 
-def normalize_did_oan(value):
+def normalize_did_oan(value: str) -> str:
     """归一化为 did:oan:<routing>:<suffix> 规范形。"""
     parts = parse_did_oan(value)
     return OAN_DID_PREFIX + parts["id"]
 
 
-def valid_client_did(value):
+def valid_client_did(value: str) -> bool:
     """握手准入判断: 接受 did:ath: 或语法合法的 did:oan:。"""
     if not isinstance(value, str):
         return False
@@ -87,7 +88,8 @@ def valid_client_did(value):
     return False
 
 
-def resolve_did_oan(did, documents=None, endpoint=None):
+def resolve_did_oan(did: str, documents: Optional[Dict[str, dict]] = None,
+                    endpoint: Optional[str] = None) -> Tuple[dict, dict]:
     """解析 did:oan 为 DID Document。解析顺序: 本地文档 -> 官方端点 -> 语法级降级。
     返回 (document, resolution_metadata)。网络失败不抛异常, 降级返回语法级文档。"""
     parts = parse_did_oan(did)
