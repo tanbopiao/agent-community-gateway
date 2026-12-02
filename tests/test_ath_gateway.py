@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""ATH 网关功能测试套件 v1.4 —— 60 项核对题（评审锚点规范口径：客观项逐项附证据）
+"""ATH 网关功能测试套件 v1.5 —— 62 项核对题（评审锚点规范口径：客观项逐项附证据）
 
 用法: python3 tests/test_ath_gateway.py
-输出: 每项 PASS/FAIL 与证据行, 末尾汇总 60/60 或列出失败项。
+输出: 每项 PASS/FAIL 与证据行, 末尾汇总 62/62 或列出失败项。
 """
 import json, os, subprocess, sys, time, urllib.request, secrets, tempfile, shutil, threading, hashlib
 
@@ -266,20 +266,20 @@ def main():
         check("T18 注册成功发放身份", s == 200 and new_cid and new_sec and
               (new_did or "").startswith("did:ath:agent-") and r.get("scopes") == ["a2a:discover", "a2a:tasks:write"],
               f"status={s} did={new_did}")
-        # T50 注册凭证重放拒绝 (K2 整改: 同一 (name, registered_at) 单次有效)
+        # T60 注册凭证重放拒绝 (K2 整改: 同一 (name, registered_at) 单次有效)
         s, r = call2("POST", "/ath/agents/register", {"name": "eval-agent", "registration_proof": reg_proof,
                     "registered_at": reg_at, "scopes": ["a2a:discover"]})
-        check("T50 注册凭证重放拒绝", s == 409 and r.get("error") == "registration_replayed",
+        check("T60 注册凭证重放拒绝", s == 409 and r.get("error") == "registration_replayed",
               f"status={s} err={r.get('error')}")
         # T51 注册凭证缺 registered_at / 超窗拒绝 (K2 整改: fail-closed)
         s, r = call2("POST", "/ath/agents/register", {"name": "eval-agent2", "registration_proof": "x"})
-        check("T51a 注册缺registered_at拒绝", s == 400 and r.get("detail") == "registered_at required",
+        check("T61a 注册缺registered_at拒绝", s == 400 and r.get("detail") == "registered_at required",
               f"status={s} err={r.get('error')}")
         reg_at_old = int(time.time()) - 2 * 3600
         reg_proof_old = _h.new(b"reg-secret-for-test", ("register:eval-agent3:" + str(reg_at_old)).encode(), _hl.sha256).hexdigest()
         s, r = call2("POST", "/ath/agents/register", {"name": "eval-agent3", "registration_proof": reg_proof_old,
                     "registered_at": reg_at_old, "scopes": ["a2a:discover"]})
-        check("T51b 注册凭证超窗拒绝", s == 401 and r.get("error") == "registration_expired",
+        check("T61b 注册凭证超窗拒绝", s == 401 and r.get("error") == "registration_expired",
               f"status={s} err={r.get('error')}")
         # T19 新接入方握手后, 无确认凭证的 confirm 被拒 (原绕过路径封死)
         nonce_a5 = secrets.token_hex(16)
@@ -401,23 +401,23 @@ def main():
         t1, t2 = threading.Thread(target=_token_once), threading.Thread(target=_token_once)
         t1.start(); t2.start(); t1.join(); t2.join()
         codes10 = sorted(s for s, _ in statuses10)
-        check("T53 令牌并发重复颁发仅一次", codes10 == [200, 409]
+        check("T63 令牌并发重复颁发仅一次", codes10 == [200, 409]
               and any(r.get("error") == "token_already_issued" for _, r in statuses10),
               f"statuses={[(s, r.get('error')) for s, r in statuses10]}")
         token10 = next((r.get("access_token") for s, r in statuses10 if s == 200), None)
 
         # ---- K5 整改核验 (2026-12-02): 接入方级吊销 ----
-        # T52a 持本人令牌吊销自己的接入方凭证
+        # T62a 持本人令牌吊销自己的接入方凭证
         s, r = call2("POST", "/ath/agents/revoke", {}, token=token10)
-        check("T52a 接入方自助吊销受理", s == 200 and r.get("ok") is True, f"status={s}")
-        # T52b 吊销后握手被拒 (401 agent_revoked)
+        check("T62a 接入方自助吊销受理", s == 200 and r.get("ok") is True, f"status={s}")
+        # T62b 吊销后握手被拒 (401 agent_revoked)
         nonce_a11 = secrets.token_hex(16)
         _, r11 = call2("POST", "/ath/handshake/init", {"client_did": new_did, "nonce": nonce_a11})
         s, r = call2("POST", "/ath/handshake/verify", {"hs_id": r11["hs_id"], "client_id": new_cid,
                      "proof": _h.new(new_sec.encode(), r11["nonce"].encode(), _hl.sha256).hexdigest()})
-        check("T52b 吊销后握手拒绝", s == 401 and r.get("error") == "agent_revoked",
+        check("T62b 吊销后握手拒绝", s == 401 and r.get("error") == "agent_revoked",
               f"status={s} err={r.get('error')}")
-        # T52c 吊销入账, 重启重放不丢 (同数据目录重启后仍拒绝)
+        # T62c 吊销入账, 重启重放不丢 (同数据目录重启后仍拒绝)
         p2.terminate(); p2.wait(timeout=5)
         p2 = subprocess.Popen([sys.executable, GW, str(PORT2)], env=env2,
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -430,7 +430,7 @@ def main():
         _, r12 = call2("POST", "/ath/handshake/init", {"client_did": new_did, "nonce": nonce_a12})
         s, r = call2("POST", "/ath/handshake/verify", {"hs_id": r12["hs_id"], "client_id": new_cid,
                      "proof": _h.new(new_sec.encode(), r12["nonce"].encode(), _hl.sha256).hexdigest()})
-        check("T52c 重启后吊销名单重放恢复", s == 401 and r.get("error") == "agent_revoked",
+        check("T62c 重启后吊销名单重放恢复", s == 401 and r.get("error") == "agent_revoked",
               f"status={s} err={r.get('error')}")
     finally:
         p2.terminate()
@@ -534,7 +534,7 @@ def main():
         for _ in range(30):
             call("POST", "/ath/handshake/init", {"client_did": "did:ath:bad", "nonce": secrets.token_hex(16)})
         rotated = os.path.exists(os.path.join(tmp54, "audit.jsonl.1"))
-        check("T54 账本超限轮转", rotated, f"rotated={rotated}")
+        check("T64 账本超限轮转", rotated, f"rotated={rotated}")
     finally:
         p54.terminate()
         shutil.rmtree(tmp54, ignore_errors=True)
@@ -559,7 +559,7 @@ def main():
         p55b = subprocess.Popen([sys.executable, GW, str(PORT)], env=env55,
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         rc55 = p55b.wait(timeout=10)
-        check("T55 启动验链损坏即拒绝启动", rc55 != 0, f"exit={rc55}")
+        check("T65 启动验链损坏即拒绝启动", rc55 != 0, f"exit={rc55}")
     finally:
         p55.terminate()
         shutil.rmtree(tmp55, ignore_errors=True)
@@ -579,7 +579,7 @@ def main():
             socks.append(sck)
         time.sleep(0.5)
         s, r = call("GET", "/health")
-        check("T56 并发超限返回503", s == 503 and r.get("error") == "server_busy",
+        check("T66 并发超限返回503", s == 503 and r.get("error") == "server_busy",
               f"status={s} err={r.get('error')}")
     finally:
         for sck in socks:
@@ -683,6 +683,49 @@ def main():
               f"intact={v1res.get('intact')} anchored={v2res.get('anchored')} rc={v2.returncode}")
     finally:
         shutil.rmtree(tmp41, ignore_errors=True)
+
+    # T51 R1 整改核验 (2026-12-02): 限流拒绝审计采样——每 IP 每窗口仅首条超限写 rate_limited,
+    # 后续静默拒绝, 防止打满限流刷账本膨胀
+    tmp51 = tempfile.mkdtemp(prefix="ath-t51-")
+    p51 = start_server(env_extra={"ATH_RATE_LIMIT": "3", "ATH_DATA_DIR": tmp51}, data_dir=tmp51)
+    try:
+        time.sleep(0.3)
+        for _ in range(10):
+            call("POST", "/health", body={})  # 404 路径, 仅用于触发限流
+        ledger51 = os.path.join(tmp51, "audit.jsonl")
+        rl = [json.loads(l) for l in open(ledger51, encoding="utf-8").read().splitlines()
+              if l.strip() and json.loads(l).get("event") == "rate_limited"]
+        check("T51 限流拒绝审计采样", len(rl) == 1,
+              f"rate_limited_lines={len(rl)} (10 请求限 3, 期望仅首条超限记审计)")
+    finally:
+        p51.terminate()
+        shutil.rmtree(tmp51, ignore_errors=True)
+
+    # T52 R3 整改核验 (2026-12-02): 混合格式账本链尾恢复——旧格式记录在尾部时,
+    # 新记录仍接在最后一条带 hash 记录之后, 验链不断裂
+    tmp52 = tempfile.mkdtemp(prefix="ath-t52-")
+    try:
+        p52 = start_server(env_extra={"ATH_DATA_DIR": tmp52}, data_dir=tmp52)
+        time.sleep(0.3)
+        p52.terminate()
+        ledger52 = os.path.join(tmp52, "audit.jsonl")
+        with open(ledger52, "a", encoding="utf-8") as f:  # 追加旧格式记录(无 hash)至尾部
+            f.write(json.dumps({"ts": int(time.time()), "event": "legacy_tail"}, ensure_ascii=False) + "\n")
+        env52 = dict(os.environ, ATH_DATA_DIR=tmp52)
+        p52b = subprocess.Popen([sys.executable, GW, "19139"], env=env52,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            time.sleep(0.8)
+        finally:
+            p52b.terminate()
+            p52b.wait(timeout=5)
+        v = subprocess.run([sys.executable, GW, "--verify-audit", ledger52],
+                           env=env52, capture_output=True, text=True)
+        vres = json.loads(v.stdout.strip())
+        check("T52 混合格式账本链尾恢复", vres.get("intact") is True,
+              f"intact={vres.get('intact')} verified={vres.get('verified')} bad_line={vres.get('bad_line')}")
+    finally:
+        shutil.rmtree(tmp52, ignore_errors=True)
 
     ok = sum(1 for _, c, _ in results if c)
     print(f"\n== 汇总: {ok}/{len(results)} ==")
