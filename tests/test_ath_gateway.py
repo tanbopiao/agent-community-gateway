@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""ATH 网关功能测试套件 v1.3 —— 50 项核对题（评审锚点规范口径：客观项逐项附证据）
+"""ATH 网关功能测试套件 v1.4 —— 60 项核对题（评审锚点规范口径：客观项逐项附证据）
 
 用法: python3 tests/test_ath_gateway.py
-输出: 每项 PASS/FAIL 与证据行, 末尾汇总 50/50 或列出失败项。
+输出: 每项 PASS/FAIL 与证据行, 末尾汇总 60/60 或列出失败项。
 """
 import json, os, subprocess, sys, time, urllib.request, secrets, tempfile, shutil, threading, hashlib
 
@@ -105,8 +105,10 @@ def main():
         call("POST", "/ath/handshake/verify", {"hs_id": r3["hs_id"], "client_id": cid,
              "proof": _h.new(sec.encode(), r3["nonce"].encode(), _hl.sha256).hexdigest()})
         server_secret = json.load(open(os.path.join(tmp, "keys.json")))["server_secret"].encode()
+        # K1 整改: 预授权签名改用目的派生密钥 (与网关 derive_key 同口径)
+        preauth_key = _h.new(server_secret, b"ath-key:preauth", _hl.sha256).digest()
         pre_issued = int(time.time())
-        pre = _h.new(server_secret, ("preauth:" + did + ":u1:" + str(pre_issued) + ":a2a:discover,a2a:tasks:read").encode(), _hl.sha256).hexdigest()
+        pre = _h.new(preauth_key, ("preauth:" + did + ":u1:" + str(pre_issued) + ":a2a:discover,a2a:tasks:read").encode(), _hl.sha256).hexdigest()
         s, r = call("POST", "/ath/auth/request", {"hs_id": r3["hs_id"], "client_id": cid,
                     "scopes": ["a2a:discover", "a2a:tasks:read"], "user_id": "u1",
                     "pre_authorization": pre, "pre_issued_at": pre_issued})
@@ -250,18 +252,35 @@ def main():
             except Exception:
                 time.sleep(0.2)
 
-        # T17 注册凭证错误拒绝
-        s, r = call2("POST", "/ath/agents/register", {"name": "eval-agent", "registration_proof": "bad"})
+        # T17 注册凭证错误拒绝 (K2 整改: 凭证加时间戳, 坏证明带齐字段仍 403)
+        s, r = call2("POST", "/ath/agents/register", {"name": "eval-agent", "registration_proof": "bad",
+                    "registered_at": int(time.time())})
         check("T17 注册凭证错误拒绝", s == 403 and r.get("error") == "registration_proof_required",
               f"status={s} err={r.get('error')}")
-        # T18 注册凭证正确, 发放 DID 与凭证 (client_secret 仅本次返回)
-        reg_proof = _h.new(b"reg-secret-for-test", b"register:eval-agent", _hl.sha256).hexdigest()
+        # T18 注册凭证正确, 发放 DID 与凭证 (client_secret 仅本次返回; K2 整改: 凭证加时间戳)
+        reg_at = int(time.time())
+        reg_proof = _h.new(b"reg-secret-for-test", ("register:eval-agent:" + str(reg_at)).encode(), _hl.sha256).hexdigest()
         s, r = call2("POST", "/ath/agents/register", {"name": "eval-agent", "registration_proof": reg_proof,
-                    "scopes": ["a2a:discover", "a2a:tasks:write"]})
+                    "registered_at": reg_at, "scopes": ["a2a:discover", "a2a:tasks:write"]})
         new_cid, new_sec, new_did = r.get("client_id"), r.get("client_secret"), r.get("did")
         check("T18 注册成功发放身份", s == 200 and new_cid and new_sec and
               (new_did or "").startswith("did:ath:agent-") and r.get("scopes") == ["a2a:discover", "a2a:tasks:write"],
               f"status={s} did={new_did}")
+        # T50 注册凭证重放拒绝 (K2 整改: 同一 (name, registered_at) 单次有效)
+        s, r = call2("POST", "/ath/agents/register", {"name": "eval-agent", "registration_proof": reg_proof,
+                    "registered_at": reg_at, "scopes": ["a2a:discover"]})
+        check("T50 注册凭证重放拒绝", s == 409 and r.get("error") == "registration_replayed",
+              f"status={s} err={r.get('error')}")
+        # T51 注册凭证缺 registered_at / 超窗拒绝 (K2 整改: fail-closed)
+        s, r = call2("POST", "/ath/agents/register", {"name": "eval-agent2", "registration_proof": "x"})
+        check("T51a 注册缺registered_at拒绝", s == 400 and r.get("detail") == "registered_at required",
+              f"status={s} err={r.get('error')}")
+        reg_at_old = int(time.time()) - 2 * 3600
+        reg_proof_old = _h.new(b"reg-secret-for-test", ("register:eval-agent3:" + str(reg_at_old)).encode(), _hl.sha256).hexdigest()
+        s, r = call2("POST", "/ath/agents/register", {"name": "eval-agent3", "registration_proof": reg_proof_old,
+                    "registered_at": reg_at_old, "scopes": ["a2a:discover"]})
+        check("T51b 注册凭证超窗拒绝", s == 401 and r.get("error") == "registration_expired",
+              f"status={s} err={r.get('error')}")
         # T19 新接入方握手后, 无确认凭证的 confirm 被拒 (原绕过路径封死)
         nonce_a5 = secrets.token_hex(16)
         _, r5 = call2("POST", "/ath/handshake/init", {"client_did": new_did, "nonce": nonce_a5})
@@ -316,26 +335,27 @@ def main():
         check("T26 并发重复验证仅一次通过", sorted(statuses6) == [200, 401], f"statuses={statuses6}")
         # T27 过期预授权拒绝 (fail-closed)
         server_secret2 = json.load(open(os.path.join(tmp + "-2", "keys.json")))["server_secret"].encode()
+        preauth_key2 = _h.new(server_secret2, b"ath-key:preauth", _hl.sha256).digest()  # K1: 派生密钥
         nonce_a7 = secrets.token_hex(16)
         _, r7 = call2("POST", "/ath/handshake/init", {"client_did": new_did, "nonce": nonce_a7})
         call2("POST", "/ath/handshake/verify", {"hs_id": r7["hs_id"], "client_id": new_cid,
              "proof": _h.new(new_sec.encode(), r7["nonce"].encode(), _hl.sha256).hexdigest()})
         issued_old = int(time.time()) - 2 * 86400
-        pre_old = _h.new(server_secret2, ("preauth:" + new_did + ":u7:" + str(issued_old) + ":a2a:discover").encode(), _hl.sha256).hexdigest()
+        pre_old = _h.new(preauth_key2, ("preauth:" + new_did + ":u7:" + str(issued_old) + ":a2a:discover").encode(), _hl.sha256).hexdigest()
         s, r = call2("POST", "/ath/auth/request", {"hs_id": r7["hs_id"], "client_id": new_cid,
                     "scopes": ["a2a:discover"], "user_id": "u7",
                     "pre_authorization": pre_old, "pre_issued_at": issued_old})
         check("T27 过期预授权拒绝", s == 401 and r.get("error") == "pre_authorization_expired",
               f"status={s} err={r.get('error')}")
         # T28 预授权缺 pre_issued_at 拒绝
-        pre_nots = _h.new(server_secret2, ("preauth:" + new_did + ":u8:x").encode(), _hl.sha256).hexdigest()
+        pre_nots = _h.new(preauth_key2, ("preauth:" + new_did + ":u8:x").encode(), _hl.sha256).hexdigest()
         s, r = call2("POST", "/ath/auth/request", {"hs_id": r7["hs_id"], "client_id": new_cid,
                     "scopes": ["a2a:discover"], "user_id": "u8", "pre_authorization": pre_nots})
         check("T28 预授权缺签发时间拒绝", s == 400 and r.get("error") == "invalid_pre_authorization",
               f"status={s} err={r.get('error')}")
         # T29 有效预授权受理并直接出令牌
         issued_now = int(time.time())
-        pre_ok = _h.new(server_secret2, ("preauth:" + new_did + ":u9:" + str(issued_now) + ":a2a:discover,a2a:tasks:write").encode(), _hl.sha256).hexdigest()
+        pre_ok = _h.new(preauth_key2, ("preauth:" + new_did + ":u9:" + str(issued_now) + ":a2a:discover,a2a:tasks:write").encode(), _hl.sha256).hexdigest()
         nonce_a8 = secrets.token_hex(16)
         _, r8 = call2("POST", "/ath/handshake/init", {"client_did": new_did, "nonce": nonce_a8})
         call2("POST", "/ath/handshake/verify", {"hs_id": r8["hs_id"], "client_id": new_cid,
@@ -358,6 +378,59 @@ def main():
                     "scopes": ["a2a:discover", "a2a:tasks:write"], "user_id": "u9",
                     "pre_authorization": pre_ok, "pre_issued_at": issued_now})
         check("T49 预授权重放拒绝", s == 409 and r.get("error") == "pre_authorization_replayed",
+              f"status={s} err={r.get('error')}")
+
+        # ---- K8 整改核验 (2026-12-02): 令牌并发重复颁发仅一次 ----
+        # T53: 同一 request_id 并发两个合法令牌请求, 仅一个 200, 另一个 409
+        nonce_a10 = secrets.token_hex(16)
+        _, r10 = call2("POST", "/ath/handshake/init", {"client_did": new_did, "nonce": nonce_a10})
+        call2("POST", "/ath/handshake/verify", {"hs_id": r10["hs_id"], "client_id": new_cid,
+              "proof": _h.new(new_sec.encode(), r10["nonce"].encode(), _hl.sha256).hexdigest()})
+        _, r10a = call2("POST", "/ath/auth/request", {"hs_id": r10["hs_id"], "client_id": new_cid,
+                       "scopes": ["a2a:discover"], "user_id": "u10"})
+        cproof10 = _h.new(b"confirm-secret-for-test",
+                          ("confirm:" + r10a["request_id"] + ":u10").encode(), _hl.sha256).hexdigest()
+        call2("POST", "/ath/auth/confirm", {"request_id": r10a["request_id"], "approved": True,
+              "confirmation_proof": cproof10})
+        proof_t10 = _h.new(new_sec.encode(), ("token:" + r10a["request_id"]).encode(), _hl.sha256).hexdigest()
+        statuses10 = []
+        def _token_once():
+            s, r = call2("POST", "/ath/token", {"request_id": r10a["request_id"],
+                         "client_id": new_cid, "client_proof": proof_t10})
+            statuses10.append((s, r))
+        t1, t2 = threading.Thread(target=_token_once), threading.Thread(target=_token_once)
+        t1.start(); t2.start(); t1.join(); t2.join()
+        codes10 = sorted(s for s, _ in statuses10)
+        check("T53 令牌并发重复颁发仅一次", codes10 == [200, 409]
+              and any(r.get("error") == "token_already_issued" for _, r in statuses10),
+              f"statuses={[(s, r.get('error')) for s, r in statuses10]}")
+        token10 = next((r.get("access_token") for s, r in statuses10 if s == 200), None)
+
+        # ---- K5 整改核验 (2026-12-02): 接入方级吊销 ----
+        # T52a 持本人令牌吊销自己的接入方凭证
+        s, r = call2("POST", "/ath/agents/revoke", {}, token=token10)
+        check("T52a 接入方自助吊销受理", s == 200 and r.get("ok") is True, f"status={s}")
+        # T52b 吊销后握手被拒 (401 agent_revoked)
+        nonce_a11 = secrets.token_hex(16)
+        _, r11 = call2("POST", "/ath/handshake/init", {"client_did": new_did, "nonce": nonce_a11})
+        s, r = call2("POST", "/ath/handshake/verify", {"hs_id": r11["hs_id"], "client_id": new_cid,
+                     "proof": _h.new(new_sec.encode(), r11["nonce"].encode(), _hl.sha256).hexdigest()})
+        check("T52b 吊销后握手拒绝", s == 401 and r.get("error") == "agent_revoked",
+              f"status={s} err={r.get('error')}")
+        # T52c 吊销入账, 重启重放不丢 (同数据目录重启后仍拒绝)
+        p2.terminate(); p2.wait(timeout=5)
+        p2 = subprocess.Popen([sys.executable, GW, str(PORT2)], env=env2,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        for _ in range(50):
+            try:
+                call2("GET", "/health"); break
+            except Exception:
+                time.sleep(0.2)
+        nonce_a12 = secrets.token_hex(16)
+        _, r12 = call2("POST", "/ath/handshake/init", {"client_did": new_did, "nonce": nonce_a12})
+        s, r = call2("POST", "/ath/handshake/verify", {"hs_id": r12["hs_id"], "client_id": new_cid,
+                     "proof": _h.new(new_sec.encode(), r12["nonce"].encode(), _hl.sha256).hexdigest()})
+        check("T52c 重启后吊销名单重放恢复", s == 401 and r.get("error") == "agent_revoked",
               f"status={s} err={r.get('error')}")
     finally:
         p2.terminate()
@@ -452,6 +525,67 @@ def main():
     finally:
         p4.terminate()
         shutil.rmtree(tmp4, ignore_errors=True)
+
+    # ---- K6 整改核验 (2026-12-02): 账本轮转 ----
+    tmp54 = tempfile.mkdtemp(prefix="ath-t54-")
+    p54 = start_server(env_extra={"ATH_DATA_DIR": tmp54, "ATH_AUDIT_MAX_BYTES": "1500"},
+                       data_dir=tmp54)
+    try:
+        for _ in range(30):
+            call("POST", "/ath/handshake/init", {"client_did": "did:ath:bad", "nonce": secrets.token_hex(16)})
+        rotated = os.path.exists(os.path.join(tmp54, "audit.jsonl.1"))
+        check("T54 账本超限轮转", rotated, f"rotated={rotated}")
+    finally:
+        p54.terminate()
+        shutil.rmtree(tmp54, ignore_errors=True)
+
+    # ---- K9 整改核验 (2026-12-02): 启动验链 fail-closed ----
+    tmp55 = tempfile.mkdtemp(prefix="ath-t55-")
+    env55 = dict(os.environ, ATH_DATA_DIR=tmp55, ATH_AUDIT_VERIFY_ON_START="1")
+    p55 = subprocess.Popen([sys.executable, GW, str(PORT)], env=env55,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        for _ in range(50):
+            try:
+                call("GET", "/health"); break
+            except Exception:
+                time.sleep(0.2)
+        p55.terminate(); p55.wait(timeout=5)
+        ap = os.path.join(tmp55, "audit.jsonl")
+        lines = open(ap, encoding="utf-8").read().splitlines()
+        rec55 = json.loads(lines[0]); rec55["event"] = "tampered"
+        lines[0] = json.dumps(rec55, ensure_ascii=False)
+        open(ap, "w", encoding="utf-8").write("\n".join(lines) + "\n")
+        p55b = subprocess.Popen([sys.executable, GW, str(PORT)], env=env55,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        rc55 = p55b.wait(timeout=10)
+        check("T55 启动验链损坏即拒绝启动", rc55 != 0, f"exit={rc55}")
+    finally:
+        p55.terminate()
+        shutil.rmtree(tmp55, ignore_errors=True)
+
+    # ---- K3 整改核验 (2026-12-02): 并发上限——占满槽位后新请求 503 ----
+    import socket as _socket
+    tmp56 = tempfile.mkdtemp(prefix="ath-t56-")
+    p56 = start_server(env_extra={"ATH_DATA_DIR": tmp56, "ATH_MAX_CONCURRENT": "2",
+                                  "ATH_HANDLER_TIMEOUT": "5"}, data_dir=tmp56)
+    socks = []
+    try:
+        partial = (b"POST /ath/handshake/init HTTP/1.1\r\nHost: t\r\n"
+                   b"Content-Type: application/json\r\nContent-Length: 1000\r\n\r\n{")
+        for _ in range(2):  # 两个声明大体积但只发部分体的连接, 占满并发槽位
+            sck = _socket.create_connection(("127.0.0.1", PORT))
+            sck.sendall(partial)
+            socks.append(sck)
+        time.sleep(0.5)
+        s, r = call("GET", "/health")
+        check("T56 并发超限返回503", s == 503 and r.get("error") == "server_busy",
+              f"status={s} err={r.get('error')}")
+    finally:
+        for sck in socks:
+            sck.close()
+        p56.terminate()
+        shutil.rmtree(tmp56, ignore_errors=True)
 
     # T38 非对象 JSON 体统一 400 (P3 整改: 防未捕获异常断连)
     tmp38 = tempfile.mkdtemp(prefix="ath-t38-")
