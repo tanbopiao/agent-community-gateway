@@ -1,0 +1,35 @@
+name: self-conformance
+
+on:
+  workflow_dispatch: {}        # 支持手动触发
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  conformance:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      # 一致性套件为公开仓，匿名浅克隆；网关自己先过自家套件（自证）
+      - name: Checkout conformance suite
+        run: git clone --depth 1 https://github.com/tanbopiao/ath-conformance-suite.git /tmp/ath-conformance-suite
+
+      - name: Run self conformance
+        run: |
+          set -o pipefail
+          python3 tools/run_self_conformance.py --suite-dir /tmp/ath-conformance-suite 2>&1 | tee conformance.log
+
+      - name: Upload run log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: conformance-log
+          path: conformance.log
