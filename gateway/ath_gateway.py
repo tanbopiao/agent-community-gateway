@@ -133,10 +133,6 @@ def sign(payload: str) -> str:
     return hmac.new(SERVER_SECRET, payload.encode(), hashlib.sha256).hexdigest()
 
 
-def sign_msg(msg: dict) -> str:
-    return sign(json.dumps(msg, sort_keys=True, ensure_ascii=False))
-
-
 AGENTS = load_json(AGENTS_FILE, {})
 # agents: { client_id: {did, name, client_secret, scopes, created_at} }
 
