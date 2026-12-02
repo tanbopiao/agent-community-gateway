@@ -385,10 +385,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(400, {"error": "invalid_request"})
             if client_did.startswith(did_oan.OAN_DID_PREFIX):
                 audit("handshake_init_oan", client_did=client_did)
-            with STATE_LOCK:  # P2 修复: nonce 单次有效, 重放拒绝
+            with STATE_LOCK:  # P2 修复: nonce 单次有效, 重放拒绝; 2026-12-02 收紧: 401→409 (重复请求语义)
                 if nonce_a in State.used_nonces:
                     audit("nonce_replay_rejected", client_did=client_did)
-                    return self._send(401, {"error": "nonce_replayed"})
+                    return self._send(409, {"error": "nonce_replayed"})
                 State.used_nonces[nonce_a] = now
             hs_id = secrets.token_hex(8)
             with STATE_LOCK:
