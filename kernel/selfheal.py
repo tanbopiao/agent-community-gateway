@@ -77,17 +77,22 @@ def probe(skip_tests=False, skip_selfcheck=False):
                              "fixable": False, "detail": item["detail"]})
         checks.append(item)
 
-    # 3. 自检工具
+    # 3. 自检工具（需网关地址，经 GATEWAY_BASE_URL 注入；未配置则跳过不视为异常）
     if not skip_selfcheck:
-        item = {"name": "selfcheck", "ok": False}
-        proc = subprocess.run([sys.executable, "tools/ath_selfcheck.py"],
-                              cwd=ROOT, capture_output=True, text=True, timeout=300)
-        tail = (proc.stdout or "").strip().splitlines()
-        item["detail"] = tail[-1] if tail else (proc.stderr or "").strip().splitlines()[-1:] or "无输出"
-        item["ok"] = proc.returncode == 0
-        if not item["ok"]:
-            failures.append({"check": "selfcheck", "kind": "selfcheck_failing",
-                             "fixable": False, "detail": item["detail"]})
+        base_url = os.environ.get("GATEWAY_BASE_URL", "").strip()
+        item = {"name": "selfcheck", "ok": True}
+        if not base_url:
+            item["detail"] = "未配置 GATEWAY_BASE_URL，跳过在线自检"
+        else:
+            item["ok"] = False
+            proc = subprocess.run([sys.executable, "tools/ath_selfcheck.py", "--base-url", base_url],
+                                  cwd=ROOT, capture_output=True, text=True, timeout=300)
+            tail = (proc.stdout or "").strip().splitlines()
+            item["detail"] = tail[-1] if tail else (proc.stderr or "").strip().splitlines()[-1:] or "无输出"
+            item["ok"] = proc.returncode == 0
+            if not item["ok"]:
+                failures.append({"check": "selfcheck", "kind": "selfcheck_failing",
+                                 "fixable": False, "detail": item["detail"]})
         checks.append(item)
 
     return checks, failures

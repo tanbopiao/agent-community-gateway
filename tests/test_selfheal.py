@@ -34,6 +34,15 @@ class TestProbe(unittest.TestCase):
             with open(target, "w", encoding="utf-8") as f:
                 f.write(original)
 
+    def test_selfcheck_skipped_without_base_url(self):
+        """未配置网关地址时自检项跳过，不产生 failure。"""
+        with mock.patch.dict(os.environ, {"GATEWAY_BASE_URL": ""}):
+            checks, failures = selfheal.probe(skip_tests=True, skip_selfcheck=False)
+        sc = [c for c in checks if c["name"] == "selfcheck"][0]
+        self.assertTrue(sc["ok"])
+        self.assertIn("跳过", sc["detail"])
+        self.assertFalse([f for f in failures if f["check"] == "selfcheck"])
+
 
 class TestHeal(unittest.TestCase):
     def test_unfixable_becomes_proposal(self):
