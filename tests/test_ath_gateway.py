@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""ATH 网关功能测试套件 v1.1 —— 44 项核对题（评审锚点规范口径：客观项逐项附证据）
+"""ATH 网关功能测试套件 v1.2 —— 47 项核对题（评审锚点规范口径：客观项逐项附证据）
 
 用法: python3 tests/test_ath_gateway.py
-输出: 每项 PASS/FAIL 与证据行, 末尾汇总 44/44 或列出失败项。
+输出: 每项 PASS/FAIL 与证据行, 末尾汇总 47/47 或列出失败项。
 """
 import json, os, subprocess, sys, time, urllib.request, secrets, tempfile, shutil, threading, hashlib
 
@@ -178,6 +178,43 @@ def main():
                 time.sleep(0.2)
         s, r = call("GET", "/ath/protected/resource", token=token)
         check("T44 重启后吊销名单重放恢复", s == 401 and r.get("detail") == "revoked",
+              f"status={s} detail={r.get('detail')}")
+
+        # ---- M2/M4 整改核验 (2026-12-02): 验签健壮性 + 降级审计留痕 ----
+        # T45 签名有效但缺字段/非 JSON 的令牌 → 401 malformed, 不再 500/断连
+        keys = json.load(open(os.path.join(tmp, "keys.json"), encoding="utf-8"))
+        sec = keys["server_secret"].encode()
+
+        def _mk(body_str):
+            body = __import__("base64").urlsafe_b64encode(body_str.encode()).decode().rstrip("=")
+            return "ath_" + body + "." + __import__("hmac").new(
+                sec, body.encode(), hashlib.sha256).hexdigest()
+
+        s, r = call("GET", "/ath/protected/resource", token=_mk('{"agent_did": "x"}'))
+        check("T45a 缺字段令牌返回 401 非 500", s == 401 and r.get("error") == "unauthorized",
+              f"status={s} err={r.get('error')}")
+        s, r = call("GET", "/ath/protected/resource", token=_mk('not-json'))
+        check("T45b 非 JSON 体令牌返回 401 非 500", s == 401 and r.get("error") == "unauthorized",
+              f"status={s} err={r.get('error')}")
+        # T46 oan 握手降级路径审计留痕 (默认不强制在线解析, 不新增出站请求)
+        oan_did = "did:oan:" + "3" * 5 + ":" + "a" * 32
+        s, r = call("POST", "/ath/handshake/init", {"client_did": oan_did, "nonce": secrets.token_hex(16)})
+        audit_events = [json.loads(l).get("event") for l in open(os.path.join(tmp, "audit.jsonl"), encoding="utf-8")]
+        check("T46 oan 降级握手放行且审计留痕", s == 200 and "did_oan_syntax_fallback" in audit_events,
+              f"status={s} fallback_audited={'did_oan_syntax_fallback' in audit_events}")
+        # T47 强制在线解析模式: 解析不可达即拒绝 (fail-closed)
+        p.terminate()
+        p.wait(timeout=5)
+        env47 = dict(env, ATH_DID_OAN_REQUIRE_RESOLVE="1", OAN_RESOLVER_ENDPOINT="http://127.0.0.1:1")
+        p = subprocess.Popen([sys.executable, GW, str(PORT)], env=env47,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        for _ in range(50):
+            try:
+                call("GET", "/health"); break
+            except Exception:
+                time.sleep(0.2)
+        s, r = call("POST", "/ath/handshake/init", {"client_did": oan_did, "nonce": secrets.token_hex(16)})
+        check("T47 强制在线解析时降级即拒绝", s == 401 and r.get("detail") == "did_oan_resolution_required",
               f"status={s} detail={r.get('detail')}")
     finally:
         p.terminate()

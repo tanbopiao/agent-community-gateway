@@ -272,10 +272,16 @@ def verify_token(token):
         return None, "malformed"
     if not hmac.compare_digest(sign(body), sig):
         return None, "bad_signature"
-    payload = json.loads(__import__("base64").urlsafe_b64decode(body + "=="))
-    if payload["jti"] in State.revoked:
+    # M4 整改 (2026-12-02): 解析失败/缺字段统一 malformed, 不让 KeyError 冒泡成 500
+    try:
+        payload = json.loads(__import__("base64").urlsafe_b64decode(body + "=="))
+        if not isinstance(payload, dict):
+            return None, "malformed"
+    except Exception:
+        return None, "malformed"
+    if payload.get("jti") in State.revoked:
         return None, "revoked"
-    if payload["exp"] < time.time():
+    if payload.get("exp", 0) < time.time():
         return None, "expired"
     return payload, None
 
@@ -310,6 +316,17 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---------- GET ----------
     def do_GET(self):
+        # M4 整改 (2026-12-02): GET 路径统一异常兜底, 畸形输入返回 400 而非断连/500
+        try:
+            self._do_get_impl()
+        except Exception:
+            audit("get_unhandled_error", path=self.path)
+            try:
+                self._send(400, {"error": "invalid_request"})
+            except Exception:
+                pass
+
+    def _do_get_impl(self):
         if self.path == "/.well-known/ath.json":
             audit("discovery", ip=client_ip(self))
             return self._send(200, {
@@ -335,12 +352,12 @@ class Handler(BaseHTTPRequestHandler):
             # 其余路径默认要求 a2a:discover; 令牌未授予即拒绝, 不达后端。
             seg = self.path[len("/ath/protected/"):].split("/")[0]
             required = seg if seg in SERVICE_POLICY else "a2a:discover"
-            if required not in payload["scopes"]:
-                audit("scope_denied", agent=payload["agent_did"], required=required, path=self.path)
+            if required not in payload.get("scopes", []):
+                audit("scope_denied", agent=payload.get("agent_did"), required=required, path=self.path)
                 return self._send(403, {"error": "forbidden", "detail": "scope_not_granted"})
-            audit("protected_access", agent=payload["agent_did"], path=self.path)
-            return self._send(200, {"ok": True, "agent_did": payload["agent_did"],
-                                    "scopes": payload["scopes"], "service": "hub-local"})
+            audit("protected_access", agent=payload.get("agent_did"), path=self.path)
+            return self._send(200, {"ok": True, "agent_did": payload.get("agent_did"),
+                                    "scopes": payload.get("scopes", []), "service": "hub-local"})
 
         if self.path.startswith("/ath/agents/"):
             # 注册状态查询: 要求凭证, 防枚举
@@ -385,6 +402,21 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(400, {"error": "invalid_request"})
             if client_did.startswith(did_oan.OAN_DID_PREFIX):
                 audit("handshake_init_oan", client_did=client_did)
+                # M2 整改 (2026-12-02): 降级路径审计留痕; 设 ATH_DID_OAN_REQUIRE_RESOLVE=1
+                # 时强制在线解析, 解析不可达即拒绝 (fail-closed, 默认关闭保持兼容且不新增出站请求)
+                require_resolve = os.environ.get("ATH_DID_OAN_REQUIRE_RESOLVE", "0") == "1"
+                resolved_online = False
+                if require_resolve or os.environ.get("OAN_RESOLVER_ENDPOINT"):
+                    _, rmeta = did_oan.resolve_did_oan(client_did)
+                    resolved_online = rmeta.get("source") in ("remote", "local")
+                if resolved_online:
+                    audit("did_oan_resolved_online", client_did=client_did)
+                else:
+                    audit("did_oan_syntax_fallback", client_did=client_did)
+                    if require_resolve:
+                        audit("did_oan_syntax_fallback_rejected", client_did=client_did)
+                        return self._send(401, {"error": "identity_verification_failed",
+                                                "detail": "did_oan_resolution_required"})
             with STATE_LOCK:  # P2 修复: nonce 单次有效, 重放拒绝; 2026-12-02 收紧: 401→409 (重复请求语义)
                 if nonce_a in State.used_nonces:
                     audit("nonce_replay_rejected", client_did=client_did)
