@@ -49,13 +49,17 @@ def wait_ready(url, proc, timeout=15):
 
 
 def register_agent(base, reg_secret):
-    """用注册凭证注册一次性测试接入方，返回 client_id/secret/did。"""
+    """用注册凭证注册一次性测试接入方，返回 client_id/secret/did。
+    K2 整改(2026-12-02): 注册凭证加时间戳——proof 覆盖 registered_at。"""
     name = "ci-self-conformance-" + secrets.token_hex(4)
-    proof = hmac.new(reg_secret.encode(), ("register:" + name).encode(),
+    registered_at = int(time.time())
+    proof = hmac.new(reg_secret.encode(),
+                     ("register:" + name + ":" + str(registered_at)).encode(),
                      hashlib.sha256).hexdigest()
     req = urllib.request.Request(
         base + "/ath/agents/register",
-        json.dumps({"name": name, "registration_proof": proof}).encode(),
+        json.dumps({"name": name, "registered_at": registered_at,
+                    "registration_proof": proof}).encode(),
         {"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=10) as r:
         reg = json.loads(r.read())
