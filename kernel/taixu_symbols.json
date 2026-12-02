@@ -1,0 +1,112 @@
+{
+  "version": "V1",
+  "source": "体系用语规范与术语表线《太玄符号对照表 V1（首批）》，依据《太玄符号转译层设计 V0》（2026-11-15 宗源确认口径）；首批 12 词条＋11-15 增补 3 条",
+  "discipline": "只增不覆盖：已发布条目的玄符与语义不再改动，调整走新版本，修订留痕；一符一义，概念废弃时玄符随之退役不转投他义",
+  "entries": [
+    {
+      "xuanfu": "天天天天",
+      "zhongwen": "动力演化",
+      "yingwen": "motivation-evolution",
+      "definition": "体系在内核边界内自主推进的演化机制总称",
+      "domain": "演化域"
+    },
+    {
+      "xuanfu": "天地天天",
+      "zhongwen": "进化班次",
+      "yingwen": "evolution-shift",
+      "definition": "按周期执行的一轮进化作业（含每小时轮）",
+      "domain": "演化域"
+    },
+    {
+      "xuanfu": "天地人天",
+      "zhongwen": "种子投喂",
+      "yingwen": "seed-feeding",
+      "definition": "选种到上报的六步闭环输入机制",
+      "domain": "演化域"
+    },
+    {
+      "xuanfu": "天人地天",
+      "zhongwen": "美学门禁",
+      "yingwen": "aesthetic-gate",
+      "definition": "种子与资产上架前的美学四层检查",
+      "domain": "演化域"
+    },
+    {
+      "xuanfu": "天人天地",
+      "zhongwen": "缺口扫描",
+      "yingwen": "gap-scan",
+      "definition": "对体系资产找差距、列缺口的检查动作",
+      "domain": "演化域"
+    },
+    {
+      "xuanfu": "天人天人",
+      "zhongwen": "资产翻新",
+      "yingwen": "asset-refresh",
+      "definition": "既有资产的新装并存式翻新（不覆盖旧版）",
+      "domain": "演化域"
+    },
+    {
+      "xuanfu": "地天天天",
+      "zhongwen": "决策分级",
+      "yingwen": "decision-grading",
+      "definition": "按绿黄红三级划分事项的处置权限",
+      "domain": "治理域"
+    },
+    {
+      "xuanfu": "地天人地",
+      "zhongwen": "红线",
+      "yingwen": "red-line",
+      "definition": "资金、删除、封存、对外四类须宗源发令的事项",
+      "domain": "治理域"
+    },
+    {
+      "xuanfu": "地人天天",
+      "zhongwen": "宗源裁决",
+      "yingwen": "zongyuan-ruling",
+      "definition": "宗源对边界事项的最终裁定动作",
+      "domain": "治理域"
+    },
+    {
+      "xuanfu": "地天地人",
+      "zhongwen": "台账",
+      "yingwen": "ledger",
+      "definition": "全程留痕、可回溯的执行与账目记录",
+      "domain": "治理域"
+    },
+    {
+      "xuanfu": "地人天地",
+      "zhongwen": "只增不覆盖",
+      "yingwen": "append-only",
+      "definition": "版本只新增、旧版永存可回溯的演进纪律",
+      "domain": "治理域"
+    },
+    {
+      "xuanfu": "人天天天",
+      "zhongwen": "节点心跳",
+      "yingwen": "node-heartbeat",
+      "definition": "体系节点存活与连通的可观测信号",
+      "domain": "资源域"
+    },
+    {
+      "xuanfu": "天地地天",
+      "zhongwen": "共居结构",
+      "yingwen": "co-habitation",
+      "definition": "数字空间与物理空间交叠并存、经由交互发生关系的结构；两侧交叠但不对称（11-15 宗源口径）",
+      "domain": "演化域"
+    },
+    {
+      "xuanfu": "地天地天",
+      "zhongwen": "执行",
+      "yingwen": "execution",
+      "definition": "数字侧承担的角色：执行与推演，无生命态、无感知；产出结果供感知侧判断价值与方向（11-15 宗源口径）",
+      "domain": "治理域"
+    },
+    {
+      "xuanfu": "人天地天",
+      "zhongwen": "感知觉察",
+      "yingwen": "perception",
+      "definition": "感知与觉察的源头在人；对执行侧的结果判断「有没有用、下一步值不值得推」（11-15 宗源口径）",
+      "domain": "资源域"
+    }
+  ]
+}
