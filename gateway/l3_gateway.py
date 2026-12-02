@@ -179,7 +179,14 @@ def _worker():
 
 threading.Thread(target=_worker, daemon=True).start()
 
+# K3 整改(2026-12-02): Handler 超时与并发上限——慢连接不再无限占用线程 (与主网关同修)
+L3_HANDLER_TIMEOUT = int(os.environ.get("L3_HANDLER_TIMEOUT", "30"))
+L3_MAX_CONCURRENT = int(os.environ.get("L3_MAX_CONCURRENT", "64"))
+_L3_CONN_SEM = threading.BoundedSemaphore(L3_MAX_CONCURRENT)
+
 class Handler(BaseHTTPRequestHandler):
+    timeout = L3_HANDLER_TIMEOUT  # K3 整改: socket 超时, 慢连接超时断开
+
     def _json(self, code, obj):
         body = json.dumps(obj, ensure_ascii=False).encode()
         self.send_response(code)
@@ -189,6 +196,18 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
+        # K3 整改: 并发上限, 超限即 503
+        if not _L3_CONN_SEM.acquire(blocking=False):
+            try:
+                return self._json(503, {"error": "server_busy"})
+            except Exception:
+                return
+        try:
+            return self._do_get_impl()
+        finally:
+            _L3_CONN_SEM.release()
+
+    def _do_get_impl(self):
         if self.path == "/l3/health":
             import shutil
             _du = shutil.disk_usage("/")
@@ -229,6 +248,18 @@ class Handler(BaseHTTPRequestHandler):
         return self._json(404, {"error": "unknown endpoint"})
 
     def do_POST(self):
+        # K3 整改: 并发上限, 超限即 503
+        if not _L3_CONN_SEM.acquire(blocking=False):
+            try:
+                return self._json(503, {"error": "server_busy"})
+            except Exception:
+                return
+        try:
+            return self._do_post_impl()
+        finally:
+            _L3_CONN_SEM.release()
+
+    def _do_post_impl(self):
         if self.path != "/l3/book":
             return self._json(404, {"error": "unknown endpoint"})
         try:

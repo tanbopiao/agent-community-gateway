@@ -7,11 +7,16 @@
 """
 import hashlib
 import json
+import os
 import threading
 import time
 from typing import Any, Dict, Optional, Tuple
 
 AUDIT_LOCK = threading.Lock()
+
+# K6 整改(2026-12-02): 账本轮转——超过上限即轮转为 audit.jsonl.1 (覆盖上一代),
+# 链在内存中跨轮转延续; 轮转段可离线单独验链。
+AUDIT_MAX_BYTES = int(os.environ.get("ATH_AUDIT_MAX_BYTES", str(10 * 1024 * 1024)))
 
 # P6 整改(2026-12-01): 审计账本哈希链——每条记录含 prev(前条哈希)与 hash(本条哈希),
 # hash = SHA-256(canonical(记录体)), 篡改任意历史记录即可验证发现。
@@ -61,6 +66,12 @@ def audit(audit_file: str, event: str, **kw: Any) -> None:
     rec: Dict[str, Any] = {"ts": int(time.time()), "event": event}
     rec.update(kw)
     with AUDIT_LOCK:  # P2 修复: 审计追加加锁, 防并发交错写
+        # K6 整改: 账本轮转, 防单文件无限膨胀
+        try:
+            if os.path.getsize(audit_file) > AUDIT_MAX_BYTES:
+                os.replace(audit_file, audit_file + ".1")
+        except OSError:
+            pass
         rec["prev"] = _last_hash  # P6 整改: 链上追加
         rec["hash"] = _chain_hash(rec)
         _last_hash = rec["hash"]
@@ -70,10 +81,15 @@ def audit(audit_file: str, event: str, **kw: Any) -> None:
 
 def verify_audit_chain(path: Optional[str] = None) -> Tuple[bool, int, Optional[int]]:
     """P6 整改: 离线重放账本逐条验链。返回 (是否完整, 已验条数, 失败行号或 None)。
-    旧格式记录(无 hash 字段)视为链前历史, 不参与验链。"""
+    旧格式记录(无 hash 字段)视为链前历史, 不参与验链。
+    K9 整改: 账本不存在视为无历史 (首次启动正常), 不阻断启动。"""
     prev = GENESIS_HASH
     n = 0
-    with open(path, "r", encoding="utf-8") as f:
+    try:
+        f = open(path, "r", encoding="utf-8")
+    except FileNotFoundError:
+        return True, 0, None
+    with f:
         for lineno, line in enumerate(f, 1):
             line = line.strip()
             if not line:

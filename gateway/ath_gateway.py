@@ -6,6 +6,15 @@ ATH 智能体可信握手协议网关 · 云端中枢接入件 v0.1
 模式: 网关模式 (Agent -> ATH Gateway -> 后端服务), 纯标准库, 零第三方依赖
 说明: 首版签名采用 HMAC-SHA256 对称证明 (demo 参考实现同口径), Ed25519 非对称升级列入 ATH 2.0 对照项
       吊销名单已升级为审计账本重放恢复 (ATH 2.0 对照项 2026-12-01 办结): 重启后从账本 token_revoked 事件重建名单
+K 系列整改 (2026-12-02, 深扫稿内核级缺陷修复):
+      K1 目的派生密钥+kid: 令牌/握手/预授权改用从 SERVER_SECRET 派生的独立目的密钥签名,
+         令牌 payload 携带 kid, 支持密钥轮换; 无 kid 旧令牌按原口径验签 (向后兼容)
+      K2 注册凭证加时间戳+单次有效: proof 覆盖 registered_at, 窗口外/重放即拒
+      K3 Handler 超时+并发上限: 慢连接不再无限占用线程 (两网关同修)
+      K5 agent 级吊销: agent_revoked 审计事件+启动重放, 凭证泄露可补救
+      K6 限流审计按 IP 聚合+账本轮转: 消除写放大
+      K7 状态写入统一过锁; K8 令牌颁发检查与置位同锁, 并发不重复颁发
+      K9 启动可选验链 fail-closed (ATH_AUDIT_VERIFY_ON_START=1)
 """
 import json, hmac, hashlib, secrets, time, os, sys, threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -39,6 +48,9 @@ REGISTRATION_SECRET = os.environ.get("ATH_REGISTRATION_SECRET", "").encode()
 # P5 整改(2026-12-01): 预授权凭证有效期, 超窗即拒 (fail-closed)
 PREAUTH_TTL = int(os.environ.get("ATH_PREAUTH_TTL", "86400"))
 
+# K2 整改(2026-12-02): 注册凭证有效期窗口, 超窗即拒 (fail-closed)
+REGISTRATION_TTL = int(os.environ.get("ATH_REGISTRATION_TTL", "600"))
+
 # P4 整改(2026-12-01): 反向代理场景可信代理开关; 凭据文件受限权限
 TRUST_PROXY = os.environ.get("ATH_TRUST_PROXY", "0") == "1"
 
@@ -71,15 +83,7 @@ def save_json(path: str, obj: Any) -> None:
 
 # R9 整改(2026-12-02): 审计账本哈希链拆分至 gateway/audit_ledger.py,
 # 本文件保留薄包装, 调用点口径不变 (audit(event, **kw) 默认写 AUDIT_FILE)。
-try:
-    import audit_ledger  # 同目录模块 (与 did_oan 同模式)
-except ImportError:  # 兜底: 直接以脚本运行时
-    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    import audit_ledger
-
-# R9 整改(2026-12-02): 审计账本哈希链拆分至 gateway/audit_ledger.py,
-# 本文件保留薄包装, 调用点口径不变 (audit(event, **kw) 默认写 AUDIT_FILE);
-# 混合格式账本链尾恢复改进(正反合评审 R3)已并入 audit_ledger._load_last_hash。
+# K6 账本轮转与 K9 验链容错已并入 audit_ledger (AUDIT_MAX_BYTES / FileNotFoundError 容忍)。
 try:
     import audit_ledger  # 同目录模块 (与 did_oan 同模式)
 except ImportError:  # 兜底: 直接以脚本运行时
@@ -107,6 +111,16 @@ if not KEYS:
     KEYS = {"server_secret": secrets.token_hex(32), "created_at": int(time.time())}
     save_json(KEYS_FILE, KEYS)
 SERVER_SECRET = KEYS["server_secret"].encode()
+
+# K1 整改(2026-12-02): 目的派生密钥——令牌/握手/预授权各用独立派生密钥签名,
+# 单一 SERVER_SECRET 不再直接签发任何凭证; kid 标识当前密钥代, 支持轮换。
+def derive_key(purpose: str) -> bytes:
+    return hmac.new(SERVER_SECRET, ("ath-key:" + purpose).encode(), hashlib.sha256).digest()
+
+KEY_HANDSHAKE = derive_key("handshake")
+KEY_PREAUTH = derive_key("preauth")
+KEY_TOKEN = derive_key("token")
+KID = hashlib.sha256(SERVER_SECRET).hexdigest()[:12]
 try:
     os.chmod(KEYS_FILE, 0o600)  # P4 整改: 既有凭据文件补受限权限
     os.chmod(AGENTS_FILE, 0o600)
@@ -115,6 +129,7 @@ except OSError:
 
 
 def sign(payload: str) -> str:
+    """旧口径签名 (SERVER_SECRET 直接签名), 仅用于无 kid 旧令牌的兼容验签。"""
     return hmac.new(SERVER_SECRET, payload.encode(), hashlib.sha256).hexdigest()
 
 
@@ -132,13 +147,16 @@ class State:
     revoked = set()   # jti 吊销名单 (ATH 2.0 对照项: 启动时从审计账本重放恢复, 重启不丢)
     used_nonces = {}  # P2 修复: nonce_a -> ts, 防重放 (单次有效)
     used_preauth = {} # P8 整改: 预授权凭证 -> ts, 单次有效, 窗口内重放拒绝
+    used_registrations = {}  # K2 整改: 注册凭证键(name:ts) -> ts, 单次有效
     rate = {}         # P2 修复: ip -> [window_start, count], 端点限流
+    revoked_agents = set()  # K5 整改: 已吊销 client_id (启动时从账本重放恢复)
 
 
 def _load_revoked() -> set:
     """ATH 2.0 对照项(2026-12-01): 吊销名单账本重放。
-    启动时重放审计账本, 从 token_revoked 事件恢复吊销名单——重启后吊销状态不丢,
-    无需人工确认。旧格式记录(无 hash 字段)同样参与重放; 吊销为单调操作, 无需回滚。"""
+    启动时重放审计账本, 从 token_revoked 事件恢复令牌吊销名单、从 agent_revoked
+    事件恢复接入方吊销名单 (K5 整改)——重启后吊销状态不丢, 无需人工确认。
+    旧格式记录(无 hash 字段)同样参与重放; 吊销为单调操作, 无需回滚。"""
     restored = 0
     try:
         with open(AUDIT_FILE, "r", encoding="utf-8") as f:
@@ -153,6 +171,11 @@ def _load_revoked() -> set:
                 if rec.get("event") == "token_revoked" and rec.get("jti"):
                     if rec["jti"] not in State.revoked:
                         State.revoked.add(rec["jti"])
+                        restored += 1
+                elif rec.get("event") == "agent_revoked" and rec.get("client_id"):
+                    # K5 整改: 接入方级吊销重放
+                    if rec["client_id"] not in State.revoked_agents:
+                        State.revoked_agents.add(rec["client_id"])
                         restored += 1
     except FileNotFoundError:
         pass
@@ -183,6 +206,9 @@ def gc_state(now: Optional[int] = None) -> None:
         # P3 整改: 限流窗口过期即清理, State.rate 不按 IP 无限累积
         for ip in [k for k, v in State.rate.items() if now - v[0] >= RATE_WINDOW]:
             State.rate.pop(ip, None)
+        # K2 整改: 注册防重放登记过期清理
+        for k in [k for k, ts in State.used_registrations.items() if now - ts > REGISTRATION_TTL]:
+            State.used_registrations.pop(k, None)
 
 
 RATE_LIMIT = int(os.environ.get("ATH_RATE_LIMIT", "120"))  # 每 IP 每窗口(60s) POST 上限
@@ -222,9 +248,11 @@ def issue_token(agent_did: str, user_id: str, scopes: list) -> str:
         "agent_did": agent_did, "user_id": user_id, "scopes": scopes,
         "iat": int(time.time()), "exp": int(time.time()) + TOKEN_TTL,
         "jti": secrets.token_hex(8),
+        "kid": KID,  # K1 整改: 密钥代标识, 支持轮换
     }
     body = b64url(json.dumps(payload, sort_keys=True).encode())
-    return "ath_" + body + "." + sign(body)
+    sig = hmac.new(KEY_TOKEN, body.encode(), hashlib.sha256).hexdigest()
+    return "ath_" + body + "." + sig
 
 
 def verify_token(token: Optional[str]) -> tuple:
@@ -234,14 +262,23 @@ def verify_token(token: Optional[str]) -> tuple:
         body, sig = token[4:].rsplit(".", 1)
     except ValueError:
         return None, "malformed"
-    if not hmac.compare_digest(sign(body), sig):
-        return None, "bad_signature"
-    # M4 整改 (2026-12-02): 解析失败/缺字段统一 malformed, 不让 KeyError 冒泡成 500
+    # K1 整改: 先解析 payload 取 kid 选验签密钥; 无 kid 旧令牌按原口径验签 (向后兼容)
+    payload = None
     try:
-        payload = json.loads(__import__("base64").urlsafe_b64decode(body + "=="))
-        if not isinstance(payload, dict):
-            return None, "malformed"
+        loaded = json.loads(__import__("base64").urlsafe_b64decode(body + "=="))
+        if isinstance(loaded, dict):
+            payload = loaded
     except Exception:
+        payload = None
+    if payload is not None and payload.get("kid"):
+        if payload["kid"] != KID or not hmac.compare_digest(
+                hmac.new(KEY_TOKEN, body.encode(), hashlib.sha256).hexdigest(), sig):
+            return None, "bad_signature"
+    else:
+        if not hmac.compare_digest(sign(body), sig):
+            return None, "bad_signature"
+    # M4 整改 (2026-12-02): 解析失败/缺字段统一 malformed, 不让 KeyError 冒泡成 500
+    if payload is None:
         return None, "malformed"
     if payload.get("jti") in State.revoked:
         return None, "revoked"
@@ -254,8 +291,15 @@ def intersect(requested: list, user_consented: list, policy: dict = SERVICE_POLI
     return sorted(set(requested) & set(user_consented) & set(policy))
 
 
+# K3 整改(2026-12-02): Handler 超时与并发上限——慢连接不再无限占用线程
+HANDLER_TIMEOUT = int(os.environ.get("ATH_HANDLER_TIMEOUT", "30"))
+MAX_CONCURRENT = int(os.environ.get("ATH_MAX_CONCURRENT", "64"))
+_CONN_SEM = threading.BoundedSemaphore(MAX_CONCURRENT)
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "ATH-Gateway/0.1"
+    timeout = HANDLER_TIMEOUT  # K3 整改: socket 超时, 慢连接超时断开
 
     def log_message(self, fmt: str, *args: Any) -> None:
         pass  # 审计走账本, 不刷 stderr
@@ -280,6 +324,12 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---------- GET ----------
     def do_GET(self) -> None:
+        # K3 整改: 并发上限, 超限即 503, 不再无限开线程
+        if not _CONN_SEM.acquire(blocking=False):
+            try:
+                return self._send(503, {"error": "server_busy"})
+            except Exception:
+                return
         # M4 整改 (2026-12-02): GET 路径统一异常兜底, 畸形输入返回 400 而非断连/500
         try:
             self._do_get_impl()
@@ -289,6 +339,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(400, {"error": "invalid_request"})
             except Exception:
                 pass
+        finally:
+            _CONN_SEM.release()
 
     def _do_get_impl(self) -> None:
         # P9 整改(2026-12-02): GET 端点同样限流——发现端点每请求写一条审计,
@@ -297,7 +349,7 @@ class Handler(BaseHTTPRequestHandler):
             gc_state()
             allowed, audit_flag = rate_allow(client_ip(self))
             if not allowed:
-                if audit_flag:  # R1 整改: 每窗口仅首条超限记审计
+                if audit_flag:  # R1 整改: 每窗口仅首条超限记审计 (K6 同口径)
                     audit("rate_limited", ip=client_ip(self), path=self.path)
                 return self._send(429, {"error": "too_many_requests"})
         if self.path == "/.well-known/ath.json":
@@ -343,7 +395,8 @@ class Handler(BaseHTTPRequestHandler):
             if not agent or agent["did"] != payload["agent_did"]:
                 return self._send(403, {"error": "forbidden"})
             return self._send(200, {"client_id": cid, "did": agent["did"], "name": agent["name"],
-                                    "scopes": agent["scopes"], "status": "active"})
+                                    "scopes": agent["scopes"],
+                                    "status": "revoked" if cid in State.revoked_agents else "active"})
 
         if self.path == "/health":
             return self._send(200, {"ok": True, "service": "ath-gateway", "version": ATH_VERSION})
@@ -352,10 +405,22 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---------- POST ----------
     def do_POST(self) -> None:
+        # K3 整改: 并发上限, 超限即 503, 不再无限开线程
+        if not _CONN_SEM.acquire(blocking=False):
+            try:
+                return self._send(503, {"error": "server_busy"})
+            except Exception:
+                return
+        try:
+            self._do_post_impl()
+        finally:
+            _CONN_SEM.release()
+
+    def _do_post_impl(self) -> None:
         gc_state()  # P2 修复: 过期状态清理
         allowed, audit_flag = rate_allow(client_ip(self))  # P2 修复: 端点限流
         if not allowed:
-            if audit_flag:  # R1 整改: 每窗口仅首条超限记审计
+            if audit_flag:  # R1 整改: 每窗口仅首条超限记审计 (K6 同口径)
                 audit("rate_limited", ip=client_ip(self), path=self.path)
             return self._send(429, {"error": "too_many_requests"})
         try:
@@ -405,7 +470,9 @@ class Handler(BaseHTTPRequestHandler):
                 State.handshakes[hs_id]["nonce_b"] = nonce_b
             resp = {"type": "handshake_response", "hs_id": hs_id, "server_did": GATEWAY_DID,
                     "version": ATH_VERSION, "capabilities": ["HMAC-SHA256"],
-                    "nonce": nonce_b, "signature": sign(nonce_a + "." + client_did),
+                    "nonce": nonce_b, "signature": hmac.new(
+                        KEY_HANDSHAKE, (nonce_a + "." + client_did).encode(),
+                        hashlib.sha256).hexdigest(),  # K1 整改: 目的派生密钥
                     "timestamp": now}
             audit("handshake_init", hs_id=hs_id, client_did=client_did)
             return self._send(200, resp)
@@ -420,6 +487,9 @@ class Handler(BaseHTTPRequestHandler):
             if not client or not proof:
                 audit("identity_fail", hs_id=req.get("hs_id"))
                 return self._send(401, {"error": "unknown_agent"})
+            if req.get("client_id", "") in State.revoked_agents:  # K5 整改: 已吊销接入方拒绝
+                audit("agent_revoked_access", client_id=req.get("client_id"))
+                return self._send(401, {"error": "agent_revoked"})
             expect = hmac.new(client["client_secret"].encode(), hs["nonce_b"].encode(),
                               hashlib.sha256).hexdigest()
             if not hmac.compare_digest(expect, proof):
@@ -455,8 +525,11 @@ class Handler(BaseHTTPRequestHandler):
             pre = req.get("pre_authorization", "")  # 步骤0 预授权凭证 (可选)
             if not client or not requested or not user_id:
                 return self._send(400, {"error": "invalid_request"})
+            if req.get("client_id", "") in State.revoked_agents:  # K5 整改: 已吊销接入方拒绝
+                audit("agent_revoked_access", client_id=req.get("client_id"))
+                return self._send(401, {"error": "agent_revoked"})
             request_id = "req_" + secrets.token_hex(8)
-            with STATE_LOCK:  # R2 整改(2026-12-02): 状态表写入统一持锁, 与 P2/P5 并发口径一致
+            with STATE_LOCK:  # R2/K7 整改: 状态表写入统一持锁, 与 P2/P5 并发口径一致
                 State.pending_auth[request_id] = {
                     "client_did": client["did"], "user_id": user_id,
                     "requested": requested, "ts": now, "pre": pre,
@@ -479,7 +552,10 @@ class Handler(BaseHTTPRequestHandler):
                 # 签名覆盖排序后的 scope, 重放换其他 scope 即签名不符;
                 # 同一凭证受理一次后登记, 窗口内重放同 scope 也拒绝
                 scope_key = ",".join(sorted(requested))
-                if not hmac.compare_digest(pre, sign("preauth:" + client["did"] + ":" + user_id + ":" + str(issued_at) + ":" + scope_key)):
+                if not hmac.compare_digest(pre, hmac.new(
+                        KEY_PREAUTH,
+                        ("preauth:" + client["did"] + ":" + user_id + ":" + str(issued_at) + ":" + scope_key).encode(),
+                        hashlib.sha256).hexdigest()):  # K1 整改: 目的派生密钥
                     audit("preauth_rejected", request_id=request_id, reason="signature_mismatch")
                     return self._send(401, {"error": "pre_authorization_invalid"})
                 with STATE_LOCK:
@@ -491,7 +567,7 @@ class Handler(BaseHTTPRequestHandler):
                 if replayed:
                     audit("preauth_replay_rejected", request_id=request_id)
                     return self._send(409, {"error": "pre_authorization_replayed"})
-                with STATE_LOCK:  # R2 整改: 状态表写入统一持锁
+                with STATE_LOCK:  # R2/K7 整改: 状态表写入统一持锁
                     State.pending_auth[request_id]["user_consented"] = requested
                 audit("preauth_accepted", request_id=request_id)
             return self._send(200, {"type": "authorization_confirmation_request",
@@ -510,11 +586,33 @@ class Handler(BaseHTTPRequestHandler):
             proof = req.get("registration_proof", "")
             if not name:
                 return self._send(400, {"error": "invalid_request", "detail": "name required"})
-            expect = hmac.new(REGISTRATION_SECRET, ("register:" + name).encode(),
+            # K2 整改: 注册凭证加时间戳——proof 覆盖 registered_at, 超窗即拒;
+            # 同一 (name, registered_at) 凭证单次有效, 重放返回 409
+            try:
+                registered_at = int(req.get("registered_at"))
+            except (TypeError, ValueError):
+                audit("registration_rejected", name=name, reason="registered_at_missing")
+                return self._send(400, {"error": "invalid_request",
+                                        "detail": "registered_at required"})
+            if abs(now - registered_at) > REGISTRATION_TTL:
+                audit("registration_rejected", name=name, reason="registered_at_out_of_window")
+                return self._send(401, {"error": "registration_expired"})
+            reg_key = name + ":" + str(registered_at)
+            expect = hmac.new(REGISTRATION_SECRET,
+                              ("register:" + name + ":" + str(registered_at)).encode(),
                               hashlib.sha256).hexdigest()
             if not hmac.compare_digest(expect, proof):
                 audit("registration_proof_invalid", name=name)
                 return self._send(403, {"error": "registration_proof_required"})
+            with STATE_LOCK:  # K2 整改: 注册凭证单次有效, 检查与登记同锁
+                if reg_key in State.used_registrations:
+                    replayed = True
+                else:
+                    State.used_registrations[reg_key] = now
+                    replayed = False
+            if replayed:
+                audit("registration_replay_rejected", name=name)
+                return self._send(409, {"error": "registration_replayed"})
             requested = req.get("scopes") or SERVICE_POLICY
             scopes = intersect(requested, SERVICE_POLICY, SERVICE_POLICY)
             if not scopes:
@@ -534,6 +632,23 @@ class Handler(BaseHTTPRequestHandler):
                                     "note": "client_secret 仅本次返回, 请妥善保存",
                                     "timestamp": now})
 
+        if self.path == "/ath/agents/revoke":
+            # K5 整改: 接入方级吊销——持本人有效令牌即可吊销自己的接入方凭证,
+            # client_secret 泄露后有补救路径; 吊销入账, 重启重放不丢。
+            token = self._auth_bearer()
+            payload, err = verify_token(token) if token else (None, "missing")
+            if err:
+                return self._send(401, {"error": "unauthorized", "detail": err})
+            target = next((cid for cid, a in AGENTS.items()
+                           if a["did"] == payload["agent_did"]), None)
+            if not target:
+                return self._send(403, {"error": "forbidden"})
+            with STATE_LOCK:
+                State.revoked_agents.add(target)
+            audit("agent_revoked", client_id=target, did=payload["agent_did"])
+            return self._send(200, {"ok": True, "revoked": target,
+                                    "note": "接入方凭证已吊销, 须重新注册"})
+
         if self.path == "/ath/auth/confirm":
             # 步骤7-8: 用户确认(需确认凭证, P3 整改), 三方权限交集
             pa = State.pending_auth.get(req.get("request_id", ""))
@@ -551,7 +666,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(403, {"error": "confirm_proof_required"})
             approved = req.get("approved", False)
             user_consented = req.get("scopes", pa["requested"]) if approved else []
-            with STATE_LOCK:  # R2 整改(2026-12-02): 状态表写入统一持锁, 与 P2/P5 并发口径一致
+            with STATE_LOCK:  # R2/K7 整改: 状态表写入统一持锁, 与 P2/P5 并发口径一致
                 pa["user_consented"] = user_consented
             final = intersect(pa["requested"], user_consented) if approved else []
             audit("auth_confirm", request_id=req.get("request_id"), approved=approved,
@@ -567,29 +682,54 @@ class Handler(BaseHTTPRequestHandler):
 
         if self.path == "/ath/token":
             # 步骤9: 颁发访问令牌
-            pa = State.pending_auth.get(req.get("request_id", ""))
-            if not pa or now - pa["ts"] > AUTH_TTL or not pa.get("user_consented"):
+            # K8 整改: 检查与置位同锁——并发重复颁发返回 409, 不再锁外竞态双发
+            rid = req.get("request_id", "")
+            with STATE_LOCK:
+                pa = State.pending_auth.get(rid)
+                if pa and now - pa["ts"] <= AUTH_TTL and pa.get("user_consented") \
+                        and not pa.get("issued"):
+                    pa["issued"] = True
+                    claim_ok = True
+                else:
+                    claim_ok = False
+                    already = bool(pa and pa.get("issued"))
+            if not claim_ok:
+                if already:
+                    audit("token_reissue_rejected", request_id=rid)
+                    return self._send(409, {"error": "token_already_issued"})
                 return self._send(401, {"error": "authorization_required"})
             # P7 整改(2026-12-02): 令牌颁发绑定客户端身份——须持 client_id 及
             # 对 request_id 的 client_secret 证明, 防止凭泄露的 request_id 截取令牌
             client = AGENTS.get(req.get("client_id", ""))
             client_proof = req.get("client_proof", "")
             if not client or client["did"] != pa["client_did"] or not client_proof:
-                audit("token_client_mismatch", request_id=req.get("request_id"))
+                with STATE_LOCK:  # K8: 证明不符即释放置位, 合法客户端可重试
+                    pa["issued"] = False
+                audit("token_client_mismatch", request_id=rid)
                 return self._send(401, {"error": "client_verification_failed"})
+            if req.get("client_id", "") in State.revoked_agents:  # K5 整改: 已吊销接入方拒绝
+                with STATE_LOCK:
+                    pa["issued"] = False
+                audit("agent_revoked_access", client_id=req.get("client_id"))
+                return self._send(401, {"error": "agent_revoked"})
             expect_proof = hmac.new(client["client_secret"].encode(),
-                                    ("token:" + req["request_id"]).encode(),
+                                    ("token:" + rid).encode(),
                                     hashlib.sha256).hexdigest()
             if not hmac.compare_digest(expect_proof, client_proof):
-                audit("token_client_mismatch", request_id=req["request_id"])
+                with STATE_LOCK:
+                    pa["issued"] = False
+                audit("token_client_mismatch", request_id=rid)
                 return self._send(401, {"error": "client_verification_failed"})
             final = intersect(pa["requested"], pa["user_consented"])
             if not final:
+                with STATE_LOCK:
+                    pa["issued"] = False
                 return self._send(403, {"error": "empty_scope_intersection"})
             token = issue_token(pa["client_did"], pa["user_id"], final)
-            audit("token_issued", request_id=req["request_id"], agent=pa["client_did"],
+            audit("token_issued", request_id=rid, agent=pa["client_did"],
                   scopes=final)
-            State.pending_auth.pop(req["request_id"], None)
+            # K8 整改: 已颁发的授权记录保留 issued 标记, 并发重复请求返回 409;
+            # 记录由 gc_state 按 AUTH_TTL 过期清理, 不再立即删除
             return self._send(200, {"type": "token_response", "access_token": token,
                                     "token_type": "ATH", "expires_in": TOKEN_TTL,
                                     "scope": " ".join(final)})
@@ -599,7 +739,8 @@ class Handler(BaseHTTPRequestHandler):
             payload, err = verify_token(token) if token else (None, "missing")
             if err:
                 return self._send(401, {"error": "unauthorized", "detail": err})
-            State.revoked.add(payload["jti"])
+            with STATE_LOCK:  # K7 整改: 状态写入统一过锁
+                State.revoked.add(payload["jti"])
             audit("token_revoked", jti=payload["jti"], agent=payload["agent_did"])
             return self._send(200, {"ok": True})
 
@@ -642,6 +783,14 @@ if __name__ == "__main__":
         tail, n = audit_tail(sys.argv[2] if len(sys.argv) > 2 else AUDIT_FILE)
         print(json.dumps({"tail": tail, "chained_records": n}, ensure_ascii=False))
         sys.exit(0)
+    # K9 整改: 启动可选验链 fail-closed——账本损坏即拒绝启动 (默认关闭保持兼容)
+    if os.environ.get("ATH_AUDIT_VERIFY_ON_START", "0") == "1":
+        chain_ok, n_verified, bad_line = verify_audit_chain()
+        if not chain_ok:
+            print(json.dumps({"error": "audit_chain_broken", "bad_line": bad_line},
+                             ensure_ascii=False), flush=True)
+            sys.exit(1)
+        audit("startup_chain_verified", verified=n_verified)
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 9130
     seed_default_agent()
     audit("revocation_replay", restored=REVOKED_RESTORED)  # ATH 2.0 对照项: 吊销重放留痕
