@@ -22,10 +22,11 @@ CREATE TABLE IF NOT EXISTS handshakes (
 CREATE TABLE IF NOT EXISTS pending_auth (
     request_id TEXT PRIMARY KEY, client_did TEXT, user_id TEXT,
     requested TEXT, user_consented TEXT, pre TEXT, ts INTEGER,
-    issued INTEGER DEFAULT 0);
+    issued INTEGER DEFAULT 0, provider_id TEXT DEFAULT 'hub-local');
 CREATE TABLE IF NOT EXISTS used_nonces (nonce TEXT PRIMARY KEY, ts INTEGER);
 CREATE TABLE IF NOT EXISTS used_preauth (pre TEXT PRIMARY KEY, ts INTEGER);
 CREATE TABLE IF NOT EXISTS used_registrations (reg_key TEXT PRIMARY KEY, ts INTEGER);
+CREATE TABLE IF NOT EXISTS used_attestations (jti TEXT PRIMARY KEY, ts INTEGER);
 CREATE TABLE IF NOT EXISTS rate_events (ip TEXT, ts INTEGER);
 CREATE INDEX IF NOT EXISTS idx_rate_ip_ts ON rate_events(ip, ts);
 CREATE TABLE IF NOT EXISTS rate_audited (ip TEXT PRIMARY KEY, ts INTEGER);
@@ -47,6 +48,12 @@ class StateStore:
         # 既有库升级: pending_auth 补 issued 列 (K8 同锁颁发), 已有则忽略
         try:
             self._conn.execute("ALTER TABLE pending_auth ADD COLUMN issued INTEGER DEFAULT 0")
+        except sqlite3.OperationalError:
+            pass
+        # B 系列整改(2026-12-02, 认证对齐): pending_auth 补 provider_id 列 (令牌四元组绑定)
+        try:
+            self._conn.execute(
+                "ALTER TABLE pending_auth ADD COLUMN provider_id TEXT DEFAULT 'hub-local'")
         except sqlite3.OperationalError:
             pass
         self._conn.commit()
@@ -87,27 +94,30 @@ class StateStore:
 
     # ---------- 待确认授权 ----------
     def pending_put(self, request_id: str, client_did: str, user_id: str,
-                    requested: list, pre: str, ts: int) -> None:
+                    requested: list, pre: str, ts: int,
+                    provider_id: str = "hub-local") -> None:
+        # B 系列整改(2026-12-02, 认证对齐): provider_id 入库, 令牌四元组绑定
         with self._lock:
             self._conn.execute(
                 "INSERT OR REPLACE INTO pending_auth"
-                " (request_id, client_did, user_id, requested, user_consented, pre, ts)"
-                " VALUES (?,?,?,?,NULL,?,?)",
+                " (request_id, client_did, user_id, requested, user_consented, pre, ts, provider_id)"
+                " VALUES (?,?,?,?,NULL,?,?,?)",
                 (request_id, client_did, user_id,
-                 json.dumps(requested, ensure_ascii=False), pre, ts))
+                 json.dumps(requested, ensure_ascii=False), pre, ts, provider_id))
             self._conn.commit()
 
     def pending_get(self, request_id: str) -> Optional[dict]:
         with self._lock:
             row = self._conn.execute(
-                "SELECT client_did, user_id, requested, user_consented, pre, ts"
+                "SELECT client_did, user_id, requested, user_consented, pre, ts, provider_id"
                 " FROM pending_auth WHERE request_id=?", (request_id,)).fetchone()
         if not row:
             return None
         return {"client_did": row[0], "user_id": row[1],
                 "requested": json.loads(row[2] or "[]"),
                 "user_consented": json.loads(row[3]) if row[3] else None,
-                "pre": row[4], "ts": row[5]}
+                "pre": row[4], "ts": row[5],
+                "provider_id": row[6] if len(row) > 6 and row[6] else "hub-local"}
 
     def pending_set_consented(self, request_id: str, scopes: list) -> None:
         with self._lock:
@@ -171,6 +181,16 @@ class StateStore:
             cur = self._conn.execute(
                 "INSERT INTO used_registrations VALUES (?,?) ON CONFLICT(reg_key) DO NOTHING",
                 (reg_key, ts))
+            self._conn.commit()
+            return cur.rowcount == 0
+
+    def attestation_check_put(self, jti: str, ts: int) -> bool:
+        """B 系列整改(2026-12-02, 认证对齐): 身份证明 jti 原子登记;
+        返回 True 表示 jti 为重放 (已存在), 单次有效防重放。"""
+        with self._lock:
+            cur = self._conn.execute(
+                "INSERT INTO used_attestations VALUES (?,?) ON CONFLICT(jti) DO NOTHING",
+                (jti, ts))
             self._conn.commit()
             return cur.rowcount == 0
 
