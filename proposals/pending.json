@@ -41,5 +41,21 @@
     "fingerprint": "langchain-ai/langchain|持续观察，暂不建议动作",
     "action": "持续观察，暂不建议动作",
     "status": "pending"
+  },
+  {
+    "ts": "2026-12-03T04:19:22.450000+08:00",
+    "repo": "langchain-ai/langchain",
+    "score": 7,
+    "fingerprint": "langchain-ai/langchain|kw:5105275f",
+    "action": "命中架构级关键词 ['major']，候裁是否列入深扫/收编雷达",
+    "status": "pending"
+  },
+  {
+    "ts": "2026-12-03T04:19:22.450430+08:00",
+    "repo": "tanbopiao/constraint-runtime",
+    "score": 5,
+    "fingerprint": "tanbopiao/constraint-runtime|持续观察",
+    "action": "持续观察，暂不建议动作",
+    "status": "pending"
   }
 ]
