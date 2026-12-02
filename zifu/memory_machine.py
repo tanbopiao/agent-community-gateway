@@ -392,7 +392,8 @@ def main():
     elif args.cmd == "lookup":
         print(json.dumps(lookup(args.keyword), ensure_ascii=False, indent=2))
     elif args.cmd == "pack":
-        print(json.dumps({"ok": True, "pack": os.path.relpath(pack(), BASE)}, ensure_ascii=False))
+        # S3 整改(2026-12-03, 深扫稿 v0.2): BASE 未定义致 CLI pack 崩溃, 改用 DATA_DIR
+        print(json.dumps({"ok": True, "pack": os.path.relpath(pack(), DATA_DIR)}, ensure_ascii=False))
     elif args.cmd == "retention":
         print(json.dumps(retention_report(), ensure_ascii=False, indent=2))
 
