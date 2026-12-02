@@ -94,6 +94,13 @@ def main():
                          ATH_CLIENT_ID=cid, ATH_CLIENT_SECRET=csec, ATH_CLIENT_DID=did,
                          ATH_USER_ID="user-ci", ATH_USER_CONFIRM_SECRET=confirm_secret)
         rc = subprocess.call([sys.executable, runner, base], env=suite_env)
+        if rc != 0:
+            # 诊断: 套件失败时打印审计账本, 便于定位是哪一步被网关拒绝
+            audit_file = os.path.join(data_dir, "audit.jsonl")
+            if os.path.exists(audit_file):
+                print("---- 审计账本（诊断） ----")
+                with open(audit_file, encoding="utf-8") as f:
+                    print(f.read())
         sys.exit(rc)
     finally:
         proc.terminate()
