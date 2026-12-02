@@ -201,9 +201,11 @@ _cleared = STORE.handshakes_clear()
 
 
 def _revoked_segments():
-    """A1 整改(2026-12-02, 深扫): 吊销重放跨段——轮转后上一代段 .1 中的
-    token_revoked / agent_revoked 事件同样参与重放, 重启不丢。"""
-    return audit_ledger._segments(AUDIT_FILE)
+    """A1 整改(2026-12-02, 深扫): 吊销重放跨段——轮转段中的
+    token_revoked / agent_revoked 事件同样参与重放, 重启不丢。
+    S1 整改(2026-12-03): 适配多代段链式接力——轮转段经 _segments_oldest_first
+    取旧到新全部保留代, 再接当前段。"""
+    return audit_ledger._segments_oldest_first(AUDIT_FILE) + [AUDIT_FILE]
 
 
 def _load_revoked() -> set:
