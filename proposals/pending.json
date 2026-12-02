@@ -13,7 +13,8 @@
     "score": 5,
     "fingerprint": "All-Hands-AI/OpenHands||481692c0",
     "action": "持续观察，暂不建议动作",
-    "status": "pending"
+    "status": "pending",
+    "note": "2026-12-02 归档注记：本条与 08:06 首条重复（旧指纹每小时新 commit 致指纹变化/新格式指纹首次入账所致）；OpenHands 案宗源 2026-12-01 已裁「深拆归档」，见 proposals/adjudications.json（裁决册，main 侧只增不覆盖）。原条目保留不改写。"
   },
   {
     "ts": "2026-12-02T00:14:19.027021+08:00",
@@ -21,7 +22,8 @@
     "score": 5,
     "fingerprint": "All-Hands-AI/OpenHands|持续观察，暂不建议动作",
     "action": "持续观察，暂不建议动作",
-    "status": "pending"
+    "status": "pending",
+    "note": "2026-12-02 归档注记：本条与 08:06 首条重复（旧指纹每小时新 commit 致指纹变化/新格式指纹首次入账所致）；OpenHands 案宗源 2026-12-01 已裁「深拆归档」，见 proposals/adjudications.json（裁决册，main 侧只增不覆盖）。原条目保留不改写。"
   },
   {
     "ts": "2026-12-02T17:44:42.514394+08:00",
