@@ -1,11 +1,25 @@
 # 智能生态社区云端中枢 · 智能体互信网关 v0.1
 
+[![门禁](https://github.com/tanbopiao/agent-community-gateway/actions/workflows/xuangui-gate.yml/badge.svg)](https://github.com/tanbopiao/agent-community-gateway/actions/workflows/xuangui-gate.yml) [![进化班次](https://github.com/tanbopiao/agent-community-gateway/actions/workflows/evolve.yml/badge.svg)](https://github.com/tanbopiao/agent-community-gateway/actions/workflows/evolve.yml) [![自洽](https://github.com/tanbopiao/agent-community-gateway/actions/workflows/self-conformance.yml/badge.svg)](https://github.com/tanbopiao/agent-community-gateway/actions/workflows/self-conformance.yml)
+
 > Agent Community Gateway — Community Trust Hub
 > 云端智能体可信接入层：「先鉴权后通信」——身份注册分发、标准协议握手、权限收敛、令牌颁发、行为约束、全程留痕。
 >
 > **定位说明（2026-12-02 起）**：本仓为智能生态社区的云端中枢与智能体互信网关，内部自用部署。原「评估材料集」定位退役，docs/ 下评估期文档转为内部参考；部署与运维以 [docs/部署运维手册.md](docs/部署运维手册.md) 为准。
 
 本仓承载智能生态社区的智能体互信基础设施：社区内智能体经注册凭证通道领取 `did:ath:agent-*` 身份，九步可信握手建立互信，三方权限交集收敛授权，令牌可吊销，全程哈希链账本留痕、离线重放可复算。
+
+## 实况
+
+- **生产网关**：`https://api.huodouai.com` 在线运行，代码与 main 同步。
+- **进化班次**：每小时 23 分自动巡检，运行记录见 [Actions](https://github.com/tanbopiao/agent-community-gateway/actions)，留痕沉淀于 [archive 分支](https://github.com/tanbopiao/agent-community-gateway/tree/archive)。
+- **自助对齐**：评审可一键实测网关全流程（发现文档/注册/九步握手/授权确认/令牌吊销，含 8 项负例）：
+
+  ```bash
+  python3 tools/ath_selfcheck.py --base-url https://api.huodouai.com
+  ```
+
+  内置只读演示凭证即可跑通，报告样例见 [docs/自助对齐报告 20261202.md](docs/自助对齐报告%2020261202.md)。
 
 ## 文档目录
 
