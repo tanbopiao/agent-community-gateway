@@ -12,7 +12,7 @@ ATH 1.0 自助对齐工具 v0.1 —— 一键自测 + 报告页
 
 用法(网关运营方, 自建实例全流程, 含确认通道):
   python3 tools/ath_selfcheck.py --base-url http://127.0.0.1:9130 \
-      --registration-proof <HMAC(注册密钥,"register:"+账号名)> \
+      --registration-proof <HMAC(注册密钥,"register:"+账号名+":"+注册时刻Unix秒)> \
       --confirm-secret <确认密钥> --out-prefix reports/selfcheck-local
 
 输出: <out-prefix>.json + <out-prefix>.html (自包含报告页, 可直接附进评估材料)
@@ -22,10 +22,19 @@ ATH 1.0 自助对齐工具 v0.1 —— 一键自测 + 报告页
 """
 import argparse, hashlib, hmac, json, os, secrets, sys, time, urllib.error, urllib.request
 
-TOOL_VERSION = "0.1"
+TOOL_VERSION = "0.2"
 DEMO_NAME = "caict-eval-demo"
-DEMO_PROOF = "8bc722ea2faf0f7533eb5fbc2dda1efaad8d2c3d959a4c41037dd33c3237c3a4"
+# 演示注册密钥(2026-12-03 起公开): 仅对固定演示账号名有效, 只读权限;
+# K2 整改后注册凭证须现场计算: HMAC-SHA256(演示密钥, "register:"+账号名+":"+注册时刻Unix秒)
+DEMO_REG_SECRET = "029bd6242599b5f9d0a8c4f35603ebfc8ca839c7dac6cf88f1caacd30c87693b"
 DEMO_SCOPES = ["a2a:discover"]
+
+
+def demo_proof(name: str = DEMO_NAME, registered_at: int = None):
+    """按 K2 口径现场计算演示注册凭证, 返回 (proof, registered_at)。"""
+    ts = int(time.time()) if registered_at is None else int(registered_at)
+    msg = ("register:" + name + ":" + str(ts)).encode()
+    return hmac.new(DEMO_REG_SECRET.encode(), msg, hashlib.sha256).hexdigest(), ts
 
 
 # ---------- HTTP ----------
@@ -75,7 +84,7 @@ def main():
     ap = argparse.ArgumentParser(description="ATH 1.0 自助对齐工具")
     ap.add_argument("--base-url", required=True)
     ap.add_argument("--name", default=DEMO_NAME, help="注册账号名(默认内置只读演示账号)")
-    ap.add_argument("--registration-proof", default=DEMO_PROOF, help="注册凭证")
+    ap.add_argument("--registration-proof", default="", help="注册凭证(默认用内置演示密钥现场计算)")
     ap.add_argument("--no-demo", action="store_true", help="不使用内置演示凭证, 跳过注册正例")
     ap.add_argument("--confirm-secret", default="", help="确认密钥(网关运营方全流程自测用)")
     ap.add_argument("--scopes", default=",".join(DEMO_SCOPES), help="申请 scopes, 逗号分隔")
@@ -124,8 +133,11 @@ def main():
             fmt([p.get("provider_id") for p in prov] if isinstance(prov, list) else prov))
 
     # ---------- 注册 ----------
+    # K2 口径: 注册凭证覆盖 registered_at, 时间窗内单次有效; 负例同样带有效时间戳, 仅凭证错误
+    reg_ts = int(time.time())
     st, reg_bad = call(base, "POST", "/ath/agents/register",
-                       {"name": "selfcheck-probe-" + secrets.token_hex(3), "registration_proof": "bad" * 16})
+                       {"name": "selfcheck-probe-" + secrets.token_hex(3),
+                        "registration_proof": "bad" * 16, "registered_at": reg_ts})
     if st == 503:
         rep.add("REG-1", "注册", "错误注册凭证被拒绝(通道未配置即关闭)",
                 "pass", "403 或 503 (fail-closed)", "%s %s" % (st, fmt(reg_bad)),
@@ -138,8 +150,10 @@ def main():
     if args.no_demo:
         rep.add("REG-2", "注册", "注册正例", "skip", "-", "-", "按 --no-demo 跳过")
     else:
+        proof, reg_ts2 = demo_proof(args.name) if not args.registration_proof else (args.registration_proof, reg_ts)
         st, reg = call(base, "POST", "/ath/agents/register",
-                       {"name": args.name, "registration_proof": args.registration_proof, "scopes": scopes})
+                       {"name": args.name, "registration_proof": proof,
+                        "registered_at": reg_ts2, "scopes": scopes})
         if st == 200 and reg.get("client_id") and reg.get("client_secret"):
             client_id, client_secret, did = reg["client_id"], reg["client_secret"], reg.get("did", "")
             rep.add("REG-2", "注册", "注册成功, 发放 client_id/did/client_secret", "pass",
@@ -215,7 +229,11 @@ def main():
             rep.add("CONF-2", "确认", "确认凭证通过, 三方权限交集生效", "pass" if ok else "fail",
                     "200 含 granted_scopes", "%s %s" % (st, fmt(b.get("scope_intersection"))))
             if ok:
-                st, b = call(base, "POST", "/ath/token", {"request_id": request_id})
+                # P7 口径: 令牌颁发绑定客户端身份, 须持 client_id 及对 request_id 的 client_secret 证明
+                tok_proof = hmac.new(client_secret.encode(),
+                                     ("token:" + request_id).encode(), hashlib.sha256).hexdigest()
+                st, b = call(base, "POST", "/ath/token",
+                             {"request_id": request_id, "client_id": client_id, "client_proof": tok_proof})
                 ok = st == 200 and b.get("access_token")
                 rep.add("TOK-1", "令牌", "令牌颁发", "pass" if ok else "fail",
                         "200 含 access_token/expires_in", "%s %s" % (st, fmt({k: b.get(k) for k in ("token_type", "expires_in", "scope")})))

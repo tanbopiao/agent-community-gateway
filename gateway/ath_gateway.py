@@ -81,6 +81,11 @@ SERVICE_POLICY = ["a2a:discover", "a2a:tasks:read", "a2a:tasks:write", "truth:re
 USER_CONFIRM_SECRET = os.environ.get("ATH_USER_CONFIRM_SECRET", "").encode()
 REGISTRATION_SECRET = os.environ.get("ATH_REGISTRATION_SECRET", "").encode()
 
+# 演示通道(2026-12-03): 只读演示账号独立注册密钥, 可公开内置, 仅对固定账号名有效;
+# 未配置即演示账号注册关闭 (fail-closed), K2 时间窗/单次有效约束照常生效
+DEMO_ACCOUNT_NAME = os.environ.get("ATH_DEMO_ACCOUNT_NAME", "caict-eval-demo")
+DEMO_REGISTRATION_SECRET = os.environ.get("ATH_DEMO_REGISTRATION_SECRET", "").encode()
+
 # P5 整改(2026-12-01): 预授权凭证有效期, 超窗即拒 (fail-closed)
 PREAUTH_TTL = int(os.environ.get("ATH_PREAUTH_TTL", "86400"))
 
@@ -684,11 +689,13 @@ class Handler(BaseHTTPRequestHandler):
 
         if self.path == "/ath/agents/register":
             # P3 整改: 身份注册落地。需注册凭证, 未配置注册通道即关闭 (fail-closed)
-            if not REGISTRATION_SECRET:
-                audit("registration_closed", ip=client_ip(self))
+            # 演示通道(2026-12-03): 演示账号用独立公开密钥, 其余账号用正式注册密钥, 各自 fail-closed
+            name = str(req.get("name", ""))[:64]
+            reg_secret = DEMO_REGISTRATION_SECRET if name == DEMO_ACCOUNT_NAME else REGISTRATION_SECRET
+            if not reg_secret:
+                audit("registration_closed", ip=client_ip(self), name=name or None)
                 return self._send(503, {"error": "registration_closed",
                                         "detail": "registration channel not configured"})
-            name = str(req.get("name", ""))[:64]
             proof = req.get("registration_proof", "")
             if not name:
                 return self._send(400, {"error": "invalid_request", "detail": "name required"})
@@ -704,7 +711,7 @@ class Handler(BaseHTTPRequestHandler):
                 audit("registration_rejected", name=name, reason="registered_at_out_of_window")
                 return self._send(401, {"error": "registration_expired"})
             reg_key = name + ":" + str(registered_at)
-            expect = hmac.new(REGISTRATION_SECRET,
+            expect = hmac.new(reg_secret,
                               ("register:" + name + ":" + str(registered_at)).encode(),
                               hashlib.sha256).hexdigest()
             if not hmac.compare_digest(expect, proof):

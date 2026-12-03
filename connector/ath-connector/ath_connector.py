@@ -82,14 +82,16 @@ class ATHConnector:
         return doc
 
     # ---- 注册（仅未持凭证的外部智能体；需服务方发放的注册凭证）----
-    def register(self, account, registration_proof, scopes=None):
-        """用服务方发放的注册凭证注册，取得 client_id / client_secret / DID。
+    def register(self, account, registration_proof, scopes=None, registered_at=None):
+        """用注册凭证注册，取得 client_id / client_secret / DID。
 
-        注册凭证 = HMAC-SHA256(注册密钥, "register:" + 账号名)，只对固定账号名有效。
+        K2 口径(2026-12-02 起): 注册凭证 = HMAC-SHA256(注册密钥, "register:" + 账号名 + ":" + 注册时刻Unix秒),
+        时间窗内单次有效; registered_at 缺省取当前时间。
         """
+        ts = int(time.time()) if registered_at is None else int(registered_at)
         status, resp = self._post("/ath/agents/register", {
             "name": account, "registration_proof": registration_proof,
-            "scopes": scopes or ["a2a:discover"],
+            "registered_at": ts, "scopes": scopes or ["a2a:discover"],
         })
         if status != 200:
             raise ATHError("注册失败", status, resp)

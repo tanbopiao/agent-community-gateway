@@ -82,8 +82,8 @@ def classify_register(status, body):
                             "网关注册通道未配置(fail-closed)。请联系服务方获取注册凭证, 或使用服务方公布的演示凭证。")
     if status == 403 and error == "registration_proof_required":
         raise GatewayClosed(status, error, body.get("detail", ""),
-                            "注册凭证不符。注册凭证 = HMAC-SHA256(注册密钥, \"register:\" + 账号名), "
-                            "只对特定账号名有效; 请核对账号名与凭证, 或向服务方申请。")
+                            "注册凭证不符。K2 口径: 注册凭证 = HMAC-SHA256(注册密钥, \"register:\" + 账号名 + \":\" + 注册时刻Unix秒), "
+                            "时间窗内单次有效; 请核对账号名与凭证, 或向服务方申请。")
     return None
 
 
@@ -97,8 +97,11 @@ def run_flow(base, name, registration_proof, scopes, confirm_secret=None, user_i
         disc.get("ath_version"), disc.get("gateway_id"), disc.get("agent_registration_endpoint")))
 
     # 1. 注册(需注册凭证; 未配置通道的网关返回 503, 按指引处理)
+    # K2 口径: 注册凭证覆盖 registered_at(Unix秒), 时间窗内单次有效
+    reg_ts = int(time.time())
     st, reg = http(base, "POST", "/ath/agents/register",
-                   {"name": name, "registration_proof": registration_proof, "scopes": scopes})
+                   {"name": name, "registration_proof": registration_proof,
+                    "registered_at": reg_ts, "scopes": scopes})
     g = classify_register(st, reg)
     if g:
         say("注册", "网关按设计关闭: {}".format(g)); return 0
