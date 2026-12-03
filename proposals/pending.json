@@ -57,5 +57,13 @@
     "fingerprint": "tanbopiao/constraint-runtime|持续观察",
     "action": "持续观察，暂不建议动作",
     "status": "pending"
+  },
+  {
+    "ts": "2026-12-04T00:40:46.172771+08:00",
+    "repo": "langchain-ai/langchain",
+    "score": 10,
+    "fingerprint": "langchain-ai/langchain|release:langchain-core==1.9.0",
+    "action": "关注新版本（langchain-core==1.9.0），候裁是否评估其对网关标准/信通院评估材料的影响",
+    "status": "pending"
   }
 ]
