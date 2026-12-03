@@ -8,7 +8,7 @@
 ## 一、安装与启动
 
 ```bash
-pip install "athsdk[mcp]"        # 可选增强；不装也不影响主包零依赖
+pip install "ath-sdk-python[mcp]"        # 可选增强；不装也不影响主包零依赖
 
 # stdio（桌面客户端 / DSH / 九问本地拉起）
 ATH_GATEWAY=https://gateway.example.com \

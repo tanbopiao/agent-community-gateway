@@ -16,7 +16,7 @@ description: ATH 网关一站式接入包：把可信握手网关的接入能力
 一份服务覆盖所有支持 MCP 的客户端与平台。部署与启动见《MCP服务端部署说明》，各客户端配置样例见《客户端与平台配置样例》。
 
 ```bash
-pip install "athsdk[mcp]"        # 可选增强；不装也不影响主包零依赖
+pip install "ath-sdk-python[mcp]"        # 可选增强；不装也不影响主包零依赖
 
 # stdio（桌面客户端 / DSH / 九问本地拉起）
 ATH_GATEWAY=https://gateway.example.com \

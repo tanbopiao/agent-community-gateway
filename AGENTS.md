@@ -24,7 +24,7 @@ python3 tools/ath_selfcheck.py --base-url https://api.huodouai.com
 
 | 路径 | 适合谁 | 入口 |
 | --- | --- | --- |
-| Python SDK | 想最快写代码 | [`pip install athsdk`](https://github.com/tanbopiao/ath-sdk-python)（纯标准库，含 CLI 自检与一步到位接入） |
+| Python SDK | 想最快写代码 | [`pip install ath-sdk-python`](https://github.com/tanbopiao/ath-sdk-python)（纯标准库，含 CLI 自检与一步到位接入） |
 | MCP 服务 | 想把网关当现成工具调用的智能体 | [skills/ath-gateway/SKILL.md](skills/ath-gateway/SKILL.md)（athsdk MCP 服务，stdio 与 streamable-http 两种形态，实测 9/9） |
 | 连接器 | 智能体侧客户端封装 | [connector/ath-connector/](connector/ath-connector/SKILL.md)（九步握手＋A2A v1.0 便捷通道，纯标准库） |
 
