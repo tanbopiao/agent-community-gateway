@@ -1,6 +1,6 @@
 # 智能生态社区云端中枢 · 智能体互信网关 v0.1
 
-[![门禁](https://github.com/tanbopiao/agent-community-gateway/actions/workflows/xuangui-gate.yml/badge.svg)](https://github.com/tanbopiao/agent-community-gateway/actions/workflows/xuangui-gate.yml) [![进化班次](https://github.com/tanbopiao/agent-community-gateway/actions/workflows/evolve.yml/badge.svg)](https://github.com/tanbopiao/agent-community-gateway/actions/workflows/evolve.yml) [![自洽](https://github.com/tanbopiao/agent-community-gateway/actions/workflows/self-conformance.yml/badge.svg)](https://github.com/tanbopiao/agent-community-gateway/actions/workflows/self-conformance.yml)
+[![门禁](https://github.com/tanbopiao/agent-community-gateway/actions/workflows/adjudication-sync.yml/badge.svg)](https://github.com/tanbopiao/agent-community-gateway/actions/workflows/adjudication-sync.yml) [![进化班次](https://github.com/tanbopiao/agent-community-gateway/actions/workflows/evolve.yml/badge.svg)](https://github.com/tanbopiao/agent-community-gateway/actions/workflows/evolve.yml) [![自洽](https://github.com/tanbopiao/agent-community-gateway/actions/workflows/self-conformance.yml/badge.svg)](https://github.com/tanbopiao/agent-community-gateway/actions/workflows/self-conformance.yml)
 
 > Agent Community Gateway — Community Trust Hub
 > 云端智能体可信接入层：「先鉴权后通信」——身份注册分发、标准协议握手、权限收敛、令牌颁发、行为约束、全程留痕。
