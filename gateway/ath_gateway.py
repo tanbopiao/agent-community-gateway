@@ -464,6 +464,13 @@ class Handler(BaseHTTPRequestHandler):
                 "versions": [ATH_VERSION],
                 "capabilities": ["handshake-0.1", "scope-intersection", "token-revocation",
                                  "ed25519", "stream-passthrough"],
+                # 意图识别边界声明(2026-12-04, 信通院OS评价缺口补齐第二项):
+                # 诚实边界——网关定位可信接入层, 意图识别属智能体应用层, 不在本网关能力范围
+                "intent_boundary": {
+                    "intent_recognition": "out_of_scope",
+                    "note": "网关提供任务接入的可信通道（鉴权/配额/排队/隔离），"
+                            "意图识别由接入方应用层自行实现",
+                },
             })
 
         if self.path.startswith("/ath/protected/"):
