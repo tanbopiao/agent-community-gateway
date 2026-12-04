@@ -73,5 +73,13 @@
     "fingerprint": "langchain-ai/langchain|release:langchain-anthropic==1.8.0|langchain-core==1.9.0|langchain-openai==1.8.6",
     "action": "关注新版本（langchain-openai==1.8.6, langchain-core==1.9.0, langchain-anthropic==1.8.0），候裁是否评估其对网关标准/信通院评估材料的影响",
     "status": "pending"
+  },
+  {
+    "ts": "2026-12-05T04:13:04.348317+08:00",
+    "repo": "langchain-ai/langchain",
+    "score": 5,
+    "fingerprint": "langchain-ai/langchain|持续观察",
+    "action": "持续观察，暂不建议动作",
+    "status": "pending"
   }
 ]
