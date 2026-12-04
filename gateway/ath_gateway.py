@@ -77,11 +77,6 @@ HANDSHAKE_TTL = 300
 AUTH_TTL = 600
 SERVICE_POLICY = ["a2a:discover", "a2a:tasks:read", "a2a:tasks:write", "truth:report"]
 
-# N22 整改(2026-12-04): 公开演示注册密钥仅绑固定账号名, 服务端对该账号强制只读 scope,
-# 与文档/AGENTS.md「演示账号只读」口径一致, 防持有公开密钥者注册全策略权限接入方
-DEMO_ACCOUNT_NAME = "caict-eval-demo"
-DEMO_ACCOUNT_SCOPES = ["a2a:discover"]
-
 # P3 整改(2026-12-01): 注册与用户确认均需独立凭证通道, 未配置即关闭 (fail-closed)
 USER_CONFIRM_SECRET = os.environ.get("ATH_USER_CONFIRM_SECRET", "").encode()
 REGISTRATION_SECRET = os.environ.get("ATH_REGISTRATION_SECRET", "").encode()
@@ -90,6 +85,9 @@ REGISTRATION_SECRET = os.environ.get("ATH_REGISTRATION_SECRET", "").encode()
 # 未配置即演示账号注册关闭 (fail-closed), K2 时间窗/单次有效约束照常生效
 DEMO_ACCOUNT_NAME = os.environ.get("ATH_DEMO_ACCOUNT_NAME", "caict-eval-demo")
 DEMO_REGISTRATION_SECRET = os.environ.get("ATH_DEMO_REGISTRATION_SECRET", "").encode()
+# N22 整改(2026-12-04): 演示账号强制只读 scope, 与文档/AGENTS.md「只读」口径一致,
+# 防持有公开演示密钥者注册全策略权限接入方
+DEMO_ACCOUNT_SCOPES = ["a2a:discover"]
 
 # P5 整改(2026-12-01): 预授权凭证有效期, 超窗即拒 (fail-closed)
 PREAUTH_TTL = int(os.environ.get("ATH_PREAUTH_TTL", "86400"))
