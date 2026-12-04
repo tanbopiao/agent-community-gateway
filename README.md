@@ -62,6 +62,7 @@
 - **身份分发**：注册凭证通道发放 `did:ath:agent-*` 身份（未配置注册密钥即关闭，fail-closed）、九步可信握手（双向身份互认：挑战-应答、nonce 单次有效防重放）、三方权限交集（Agent 请求 ∩ 用户同意 ∩ 服务策略；用户同意由独立确认凭证通道或预授权凭证承载）、HMAC 令牌（TTL 3600s、三元组绑定）、可吊销。
 - **协议适配**：ATH 1.0 schema 0.1 全套端点（发现文档、注册、握手、授权、令牌、注册查询）、A2A 联邦节点共存接入、标准 HTTP/JSON 零 SDK 依赖。
 - **约束环境**：决策流经标准管线（身份 → 熔断 → 结算 → 围栏 → 影子 → 输出 → 台账），fail-closed，全程哈希链留痕、离线重放可复算。
+- **流式透传**（2026-12-04）：`POST /ath/stream` SSE 透传通道——网关侧令牌鉴权＋`stream:invoke` scope 校验后，把请求体 `payload` 原样转发到服务端 env 配置的唯一上游（`ATH_STREAM_UPSTREAM_URL`，请求体不参与选址防 SSRF；上游凭证 `ATH_STREAM_UPSTREAM_TOKEN` 服务端注入不回显），上游 SSE 分片边收边转发，滚动 SHA-256 每 N 片（`ATH_STREAM_CHECKPOINT_CHUNKS`，默认 32）落审计检查点，客户端中断记 `stream_client_abort`、正常结束记 `stream_complete`。未配置上游即整条通道关闭（fail-closed）。端到端测试 `tests/test_stream_passthrough.py`（7 项）。
 
 ## 实测指标（2026-12-02，R1–R4 整改后）
 

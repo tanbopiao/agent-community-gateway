@@ -29,6 +29,7 @@ A 系列整改 (2026-12-02, 深扫稿):
       A7 jti 吊销名单有界化 (吊销时刻登记, gc 按 2×TOKEN_TTL 清理)
 """
 import json, hmac, hashlib, secrets, time, os, sys, threading
+import urllib.request, urllib.error
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, List, Optional, Tuple
 
@@ -75,7 +76,16 @@ ATH_VERSION = "0.2"
 TOKEN_TTL = 3600
 HANDSHAKE_TTL = 300
 AUTH_TTL = 600
-SERVICE_POLICY = ["a2a:discover", "a2a:tasks:read", "a2a:tasks:write", "truth:report"]
+SERVICE_POLICY = ["a2a:discover", "a2a:tasks:read", "a2a:tasks:write", "truth:report",
+                  "stream:invoke"]
+
+# 流式透传(2026-12-04, 信通院OS评价缺口补齐第一项): 网关 SSE 透传通道——
+# 上游只来自服务端 env 配置, 请求体不参与上游选址 (防 SSRF);
+# 上游凭证 ATH_STREAM_UPSTREAM_TOKEN 由服务端注入, 不回显、不入账本。
+# 未配置上游即整条通道关闭 (fail-closed), 不影响既有端点。
+STREAM_UPSTREAM_URL = os.environ.get("ATH_STREAM_UPSTREAM_URL", "").rstrip("/")
+STREAM_UPSTREAM_TOKEN = os.environ.get("ATH_STREAM_UPSTREAM_TOKEN", "")
+STREAM_CHECKPOINT_CHUNKS = int(os.environ.get("ATH_STREAM_CHECKPOINT_CHUNKS", "32"))
 
 # P3 整改(2026-12-01): 注册与用户确认均需独立凭证通道, 未配置即关闭 (fail-closed)
 USER_CONFIRM_SECRET = os.environ.get("ATH_USER_CONFIRM_SECRET", "").encode()
@@ -453,7 +463,7 @@ class Handler(BaseHTTPRequestHandler):
                 # B 系列整改(2026-12-02, 认证对齐 D4): 支持版本清单, 供客户端版本协商
                 "versions": [ATH_VERSION],
                 "capabilities": ["handshake-0.1", "scope-intersection", "token-revocation",
-                                 "ed25519"],
+                                 "ed25519", "stream-passthrough"],
             })
 
         if self.path.startswith("/ath/protected/"):
@@ -998,7 +1008,76 @@ class Handler(BaseHTTPRequestHandler):
                                     "须人工审批": bool(conflicts),
                                     "位阶冲突": conflicts})
 
+        if self.path == "/ath/stream":
+            return self._do_stream(req)
+
         return self._send(404, {"error": "not_found"})
+
+    # ---------- 流式透传 ----------
+    def _do_stream(self, req: dict) -> None:
+        """SSE 流式透传(2026-12-04): /ath/stream —— 网关侧鉴权后把请求体
+        原样转发到服务端配置的唯一上游, 上游 SSE 分片边收边转发, 滚动哈希
+        定期落审计检查点。上游选址只认 env, 请求体不参与 (防 SSRF)。"""
+        token = self._auth_bearer()
+        payload, err = verify_token(token) if token else (None, "missing")
+        if err:
+            audit("stream_denied", reason=err)
+            return self._send(401, {"error": "unauthorized", "detail": err})
+        if "stream:invoke" not in payload.get("scopes", []):
+            audit("stream_scope_denied", agent=payload.get("agent_did"))
+            return self._send(403, {"error": "forbidden", "detail": "scope_not_granted"})
+        if not STREAM_UPSTREAM_URL:
+            return self._send(503, {"error": "stream_upstream_not_configured"})
+        body = req.get("payload")
+        if not isinstance(body, dict):
+            audit("stream_bad_body", agent=payload.get("agent_did"))
+            return self._send(400, {"error": "bad_request",
+                                    "detail": "payload must be an object"})
+        upstream_host = urllib.parse.urlparse(STREAM_UPSTREAM_URL).netloc
+        audit("stream_start", agent=payload.get("agent_did"), upstream=upstream_host)
+
+        headers = {"Content-Type": "application/json", "Accept": "text/event-stream"}
+        if STREAM_UPSTREAM_TOKEN:  # 上游凭证服务端注入, 不回显不入账
+            headers["Authorization"] = "Bearer " + STREAM_UPSTREAM_TOKEN
+        try:
+            upstream = urllib.request.urlopen(  # noqa: S310 上游仅来自服务端 env
+                urllib.request.Request(STREAM_UPSTREAM_URL,
+                                       data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
+                                       headers=headers, method="POST"),
+                timeout=600)
+        except urllib.error.HTTPError as e:
+            audit("stream_upstream_error", upstream=upstream_host, status=e.code)
+            return self._send(502, {"error": "stream_upstream_error", "status": e.code})
+        except Exception:
+            audit("stream_upstream_unreachable", upstream=upstream_host)
+            return self._send(502, {"error": "stream_upstream_unreachable"})
+
+        with upstream:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-cache")
+            self.end_headers()
+            chunks = total = 0
+            rolling = hashlib.sha256()
+            try:
+                while True:
+                    piece = upstream.read(4096)
+                    if not piece:
+                        break
+                    self.wfile.write(piece)
+                    self.wfile.flush()
+                    rolling.update(piece)
+                    chunks += 1
+                    total += len(piece)
+                    if chunks % STREAM_CHECKPOINT_CHUNKS == 0:
+                        audit("stream_checkpoint", chunks=chunks, total_bytes=total,
+                              rolling_hash=rolling.hexdigest())
+            except (BrokenPipeError, ConnectionResetError):
+                audit("stream_client_abort", agent=payload.get("agent_did"),
+                      chunks=chunks, total_bytes=total)
+                return
+        audit("stream_complete", agent=payload.get("agent_did"),
+              chunks=chunks, total_bytes=total, rolling_hash=rolling.hexdigest())
 
 
 def seed_default_agent() -> None:
