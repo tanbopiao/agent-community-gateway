@@ -232,6 +232,7 @@ def main():
     BASE2 = f"http://127.0.0.1:{PORT2}"
     env2 = dict(os.environ, ATH_DATA_DIR=tmp + "-2",
                 ATH_REGISTRATION_SECRET="reg-secret-for-test",
+                ATH_DEMO_REGISTRATION_SECRET="demo-reg-secret-for-test",
                 ATH_USER_CONFIRM_SECRET="confirm-secret-for-test")
     p2 = subprocess.Popen([sys.executable, GW, str(PORT2)], env=env2,
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -285,7 +286,7 @@ def main():
               f"status={s} err={r.get('error')}")
         # T76 演示账号 scope 限幅 (N22 整改: 公开密钥以演示账号名义注册全策略 scope 仍只发放只读)
         reg_at76 = int(time.time())
-        reg_proof76 = _h.new(b"reg-secret-for-test", ("register:caict-eval-demo:" + str(reg_at76)).encode(), _hl.sha256).hexdigest()
+        reg_proof76 = _h.new(b"demo-reg-secret-for-test", ("register:caict-eval-demo:" + str(reg_at76)).encode(), _hl.sha256).hexdigest()
         s, r = call2("POST", "/ath/agents/register", {"name": "caict-eval-demo", "registration_proof": reg_proof76,
                     "registered_at": reg_at76, "scopes": ["a2a:discover", "a2a:tasks:write", "truth:report"]})
         check("T76 演示账号强制只读scope", s == 200 and r.get("scopes") == ["a2a:discover"],
