@@ -77,6 +77,11 @@ HANDSHAKE_TTL = 300
 AUTH_TTL = 600
 SERVICE_POLICY = ["a2a:discover", "a2a:tasks:read", "a2a:tasks:write", "truth:report"]
 
+# N22 整改(2026-12-04): 公开演示注册密钥仅绑固定账号名, 服务端对该账号强制只读 scope,
+# 与文档/AGENTS.md「演示账号只读」口径一致, 防持有公开密钥者注册全策略权限接入方
+DEMO_ACCOUNT_NAME = "caict-eval-demo"
+DEMO_ACCOUNT_SCOPES = ["a2a:discover"]
+
 # P3 整改(2026-12-01): 注册与用户确认均需独立凭证通道, 未配置即关闭 (fail-closed)
 USER_CONFIRM_SECRET = os.environ.get("ATH_USER_CONFIRM_SECRET", "").encode()
 REGISTRATION_SECRET = os.environ.get("ATH_REGISTRATION_SECRET", "").encode()
@@ -817,6 +822,8 @@ class Handler(BaseHTTPRequestHandler):
                 audit("attestation_accepted", name=name, agent_id=att_agent_id, jti=att_jti)
             requested = req.get("scopes") or SERVICE_POLICY
             scopes = intersect(requested, SERVICE_POLICY, SERVICE_POLICY)
+            if name == DEMO_ACCOUNT_NAME:  # N22 整改: 演示账号强制只读 scope, 与「只读」宣称一致
+                scopes = list(DEMO_ACCOUNT_SCOPES)
             if not scopes:
                 return self._send(400, {"error": "empty_scope_intersection"})
             cid = "agent-" + secrets.token_hex(4)

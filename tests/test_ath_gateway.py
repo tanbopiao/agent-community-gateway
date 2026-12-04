@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""ATH 网关功能测试套件 v1.8 —— 72 项核对题（评审锚点规范口径：客观项逐项附证据）
+"""ATH 网关功能测试套件 v1.9 —— 73 项核对题（评审锚点规范口径：客观项逐项附证据）
 
 用法: python3 tests/test_ath_gateway.py
-输出: 每项 PASS/FAIL 与证据行, 末尾汇总 72/72 或列出失败项。
+输出: 每项 PASS/FAIL 与证据行, 末尾汇总 73/73 或列出失败项。
+v1.9 (2026-12-04): N22 整改核验——T76 演示账号注册强制只读 scope。
 v1.8 (2026-12-03): S1 整改核验并入 A 系列后重编——S 系列新增 T64a 轮转后启动
 验链不拒启、T73 多次轮转跨段验链、T74 轮转锚记录、T75 轮转后锚定值验链
 （原编号与 A 系列及 HMAC 线冲突, 顺延重编）。
@@ -282,6 +283,13 @@ def main():
                     "registered_at": reg_at_old, "scopes": ["a2a:discover"]})
         check("T61b 注册凭证超窗拒绝", s == 401 and r.get("error") == "registration_expired",
               f"status={s} err={r.get('error')}")
+        # T76 演示账号 scope 限幅 (N22 整改: 公开密钥以演示账号名义注册全策略 scope 仍只发放只读)
+        reg_at76 = int(time.time())
+        reg_proof76 = _h.new(b"reg-secret-for-test", ("register:caict-eval-demo:" + str(reg_at76)).encode(), _hl.sha256).hexdigest()
+        s, r = call2("POST", "/ath/agents/register", {"name": "caict-eval-demo", "registration_proof": reg_proof76,
+                    "registered_at": reg_at76, "scopes": ["a2a:discover", "a2a:tasks:write", "truth:report"]})
+        check("T76 演示账号强制只读scope", s == 200 and r.get("scopes") == ["a2a:discover"],
+              f"status={s} scopes={r.get('scopes')}")
         # T19 新接入方握手后, 无确认凭证的 confirm 被拒 (原绕过路径封死)
         nonce_a5 = secrets.token_hex(16)
         _, r5 = call2("POST", "/ath/handshake/init", {"client_did": new_did, "nonce": nonce_a5})
