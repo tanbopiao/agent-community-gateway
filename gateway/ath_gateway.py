@@ -438,7 +438,7 @@ class Handler(BaseHTTPRequestHandler):
     def _do_get_impl(self) -> None:
         # P9 整改(2026-12-02): GET 端点同样限流——发现端点每请求写一条审计,
         # 不限流即可匿名刷账本膨胀磁盘; /health 豁免供探活
-        if self.path != "/health":
+        if self.path not in ("/health", "/ath/health"):
             gc_state()
             allowed, audit_flag = rate_allow(client_ip(self))
             if not allowed:
@@ -510,8 +510,26 @@ class Handler(BaseHTTPRequestHandler):
                                     "scopes": agent["scopes"],
                                     "status": "revoked" if STORE.revoked_agents_contains(cid) else "active"})
 
-        if self.path == "/health":
+        if self.path in ("/health", "/ath/health"):
             return self._send(200, {"ok": True, "service": "ath-gateway", "version": ATH_VERSION})
+
+        # 2026-12-05: GET /ath/ 着陆页——浏览器访问不再 404, 指向发现文档与端点清单
+        if self.path in ("/ath", "/ath/"):
+            return self._send(200, {
+                "service": "ath-gateway",
+                "version": ATH_VERSION,
+                "gateway_id": GATEWAY_ID,
+                "gateway_did": GATEWAY_DID,
+                "discovery": os.environ.get("ATH_PUBLIC_BASE", "https://gateway.example.org").rstrip("/") + "/.well-known/ath.json",
+                "endpoints": {
+                    "discovery": "GET /.well-known/ath.json",
+                    "handshake": "POST /ath/handshake/init -> POST /ath/handshake/verify",
+                    "auth": "POST /ath/auth/request -> POST /ath/auth/confirm",
+                    "token": "POST /ath/token | POST /ath/token/revoke",
+                    "protected": "GET /ath/protected/*",
+                    "health": "GET /ath/health",
+                },
+            })
 
         return self._send(404, {"error": "not_found"})
 
