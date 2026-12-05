@@ -1,0 +1,33 @@
+{
+ "ts": "2026-12-05T01:54:12+08:00",
+ "checks": [
+  {
+   "name": "json:kernel/watchlist.json",
+   "ok": true,
+   "detail": "可解析"
+  },
+  {
+   "name": "json:kernel/symbol_ledger.json",
+   "ok": true,
+   "detail": "可解析"
+  },
+  {
+   "name": "json:proposals/adjudications.json",
+   "ok": true,
+   "detail": "可解析"
+  },
+  {
+   "name": "tests",
+   "ok": true,
+   "detail": "................................................                         [100%]"
+  },
+  {
+   "name": "selfcheck",
+   "ok": true,
+   "detail": "未配置 GATEWAY_BASE_URL，跳过在线自检"
+  }
+ ],
+ "failures": [],
+ "repaired": [],
+ "proposals": []
+}
