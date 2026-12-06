@@ -32,7 +32,10 @@
     "score": 5,
     "fingerprint": "tanbopiao/constraint-runtime|持续观察，暂不建议动作",
     "action": "持续观察，暂不建议动作",
-    "status": "pending"
+    "status": "pending",
+    "note": "已裁(12-06 中五裁决)：观察级归档，无动作",
+    "ruled_at": "2026-12-06T20:35+08:00",
+    "ruled_by": "灵光代行裁决（中五位，12-06 用户令）"
   },
   {
     "ts": "2026-12-02T17:44:42.514735+08:00",
@@ -40,7 +43,10 @@
     "score": 5,
     "fingerprint": "langchain-ai/langchain|持续观察，暂不建议动作",
     "action": "持续观察，暂不建议动作",
-    "status": "pending"
+    "status": "pending",
+    "note": "已裁(12-06 中五裁决)：观察级归档，无动作",
+    "ruled_at": "2026-12-06T20:35+08:00",
+    "ruled_by": "灵光代行裁决（中五位，12-06 用户令）"
   },
   {
     "ts": "2026-12-03T04:19:22.450000+08:00",
@@ -48,7 +54,10 @@
     "score": 7,
     "fingerprint": "langchain-ai/langchain|kw:5105275f",
     "action": "命中架构级关键词 ['major']，候裁是否列入深扫/收编雷达",
-    "status": "pending"
+    "status": "pending",
+    "note": "已裁(12-06 中五裁决)：单条 major 关键词不足以立项，不列入深扫雷达，保持观察",
+    "ruled_at": "2026-12-06T20:35+08:00",
+    "ruled_by": "灵光代行裁决（中五位，12-06 用户令）"
   },
   {
     "ts": "2026-12-03T04:19:22.450430+08:00",
@@ -56,7 +65,10 @@
     "score": 5,
     "fingerprint": "tanbopiao/constraint-runtime|持续观察",
     "action": "持续观察，暂不建议动作",
-    "status": "pending"
+    "status": "pending",
+    "note": "已裁(12-06 中五裁决)：观察级归档，无动作",
+    "ruled_at": "2026-12-06T20:35+08:00",
+    "ruled_by": "灵光代行裁决（中五位，12-06 用户令）"
   },
   {
     "ts": "2026-12-04T00:40:46.172771+08:00",
@@ -64,7 +76,10 @@
     "score": 10,
     "fingerprint": "langchain-ai/langchain|release:langchain-core==1.9.0",
     "action": "关注新版本（langchain-core==1.9.0），候裁是否评估其对网关标准/信通院评估材料的影响",
-    "status": "pending"
+    "status": "pending",
+    "note": "已裁(12-06 中五裁决)：并入 12-05 批次统一裁，见同日 release 条",
+    "ruled_at": "2026-12-06T20:35+08:00",
+    "ruled_by": "灵光代行裁决（中五位，12-06 用户令）"
   },
   {
     "ts": "2026-12-04T03:11:14.275326+08:00",
@@ -72,7 +87,10 @@
     "score": 16,
     "fingerprint": "langchain-ai/langchain|release:langchain-anthropic==1.8.0|langchain-core==1.9.0|langchain-openai==1.8.6",
     "action": "关注新版本（langchain-openai==1.8.6, langchain-core==1.9.0, langchain-anthropic==1.8.0），候裁是否评估其对网关标准/信通院评估材料的影响",
-    "status": "pending"
+    "status": "pending",
+    "note": "已裁(12-06 中五裁决)：并入 12-05 批次统一裁",
+    "ruled_at": "2026-12-06T20:35+08:00",
+    "ruled_by": "灵光代行裁决（中五位，12-06 用户令）"
   },
   {
     "ts": "2026-12-05T04:13:04.348317+08:00",
@@ -80,7 +98,10 @@
     "score": 5,
     "fingerprint": "langchain-ai/langchain|持续观察",
     "action": "持续观察，暂不建议动作",
-    "status": "pending"
+    "status": "pending",
+    "note": "已裁(12-06 中五裁决)：观察级归档，无动作",
+    "ruled_at": "2026-12-06T20:35+08:00",
+    "ruled_by": "灵光代行裁决（中五位，12-06 用户令）"
   },
   {
     "ts": "2026-12-05T06:12:50.071172+08:00",
@@ -88,7 +109,10 @@
     "score": 17,
     "fingerprint": "langchain-ai/langchain|release:langchain-anthropic==1.9.0|langchain-core==1.9.1|langchain-openai==1.8.7|langchain==1.5.3.dev1",
     "action": "关注新版本（langchain==1.5.3.dev1, langchain-openai==1.8.7, langchain-core==1.9.1, langchain-anthropic==1.9.0），候裁是否评估其对网关标准/信通院评估材料的影响",
-    "status": "pending"
+    "status": "pending",
+    "note": "已裁(12-06 中五裁决)：1.9.x 连续发版属常规节奏，与网关标准无直接冲突，暂不评估；langchain-core 出 2.0 破坏性变更时重启评估",
+    "ruled_at": "2026-12-06T20:35+08:00",
+    "ruled_by": "灵光代行裁决（中五位，12-06 用户令）"
   },
   {
     "ts": "2026-12-05T17:12:05.335931+08:00",
@@ -96,6 +120,9 @@
     "score": 8,
     "fingerprint": "modelcontextprotocol/servers|release:v2.7.0",
     "action": "关注新版本（v2.7.0），候裁是否评估其对网关标准/信通院评估材料的影响",
-    "status": "pending"
+    "status": "pending",
+    "note": "已裁(12-06 中五裁决)：安全级——v2.7.0 修 32 漏洞(5 critical)；实测云端仅自研 MCP+SDK，未部署官方参考实现，不受影响；立规：任何节点引入官方 server 须 ≥ v2.7.0",
+    "ruled_at": "2026-12-06T20:35+08:00",
+    "ruled_by": "灵光代行裁决（中五位，12-06 用户令）"
   }
 ]
