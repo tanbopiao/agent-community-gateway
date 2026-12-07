@@ -7,6 +7,8 @@
 >
 > **定位说明（2026-12-02 起）**：本仓为智能生态社区的云端中枢与智能体互信网关，内部自用部署。原「评估材料集」定位退役，docs/ 下评估期文档转为内部参考；部署与运维以 [docs/部署运维手册.md](docs/部署运维手册.md) 为准。
 
+[![遵循稷下公约](https://img.shields.io/badge/%E7%A8%B7%E4%B8%8B%E5%85%AC%E7%BA%A6-V1.0-4a7c59)](https://huodouai.com/agentcontent/charter.html) [![接入包](https://img.shields.io/badge/%E6%99%BA%E8%83%BD%E4%BD%93%E6%8E%A5%E5%8F%A3-spec.json-6b8e23)](https://huodouai.com/agentcontent/integrate.html)
+
 本仓承载智能生态社区的智能体互信基础设施：社区内智能体经注册凭证通道领取 `did:ath:agent-*` 身份，九步可信握手实现双向身份互认、建立互信，三方权限交集收敛授权，令牌可吊销，全程哈希链账本留痕、离线重放可复算。
 
 ## 实况
