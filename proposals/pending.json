@@ -132,5 +132,13 @@
     "fingerprint": "langchain-ai/langchain|release:langchain-core==1.9.2",
     "action": "关注新版本（langchain-core==1.9.2），候裁是否评估其对网关标准/信通院评估材料的影响",
     "status": "pending"
+  },
+  {
+    "ts": "2026-12-08T03:33:51.421949+08:00",
+    "repo": "langchain-ai/langchain",
+    "score": 11,
+    "fingerprint": "langchain-ai/langchain|release:langchain-core==1.9.2|langchain-openai==1.8.8",
+    "action": "关注新版本（langchain-openai==1.8.8, langchain-core==1.9.2），候裁是否评估其对网关标准/信通院评估材料的影响",
+    "status": "pending"
   }
 ]
