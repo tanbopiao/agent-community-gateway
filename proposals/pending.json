@@ -124,5 +124,13 @@
     "note": "已裁(12-06 中五裁决)：安全级——v2.7.0 修 32 漏洞(5 critical)；实测云端仅自研 MCP+SDK，未部署官方参考实现，不受影响；立规：任何节点引入官方 server 须 ≥ v2.7.0",
     "ruled_at": "2026-12-06T20:35+08:00",
     "ruled_by": "灵光代行裁决（中五位，12-06 用户令）"
+  },
+  {
+    "ts": "2026-12-07T11:20:43.093597+08:00",
+    "repo": "langchain-ai/langchain",
+    "score": 7,
+    "fingerprint": "langchain-ai/langchain|release:langchain-core==1.9.2",
+    "action": "关注新版本（langchain-core==1.9.2），候裁是否评估其对网关标准/信通院评估材料的影响",
+    "status": "pending"
   }
 ]
