@@ -95,3 +95,10 @@
 ## 许可
 
 本仓除 `zifu/` 目录（AGPL-3.0 双许可组件，见其目录内许可文件）外，自 2026-12-02 起以 Apache-2.0 开源许可发布（评审硬伤⑥修复）：允许复制、传播、修改与衍生，须保留许可与归属声明；此前（v0.1 存档期）为评估用途私有版权，见 `v0.1.0` 标签存档。
+
+<!-- PORTAL:START (auto portal links, do not remove) -->
+
+---
+
+<p align="center">🧩 <a href="https://www.modelscope.cn/profile/zongyuanroot">魔搭 · ModelScope 作品页</a></p>
+<!-- PORTAL:END -->
