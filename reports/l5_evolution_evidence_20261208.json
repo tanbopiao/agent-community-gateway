@@ -1,0 +1,75 @@
+{
+  "title": "L5 自治进化闭环证据报告",
+  "generated_at": "2026-12-08T20:34:39+0800",
+  "scope": "tanbopiao/agent-community-gateway evolve.yml 每小时班（宗源 12-01 令）",
+  "workflow_runs": {
+    "total_runs": 106,
+    "completed_sampled": 106,
+    "success_count": 94,
+    "success_rate": 0.8868,
+    "current_green_streak": 83,
+    "first_run_at": "2026-11-30T23:42:16Z",
+    "latest_run_at": "2026-12-08T11:20:13Z",
+    "latest_run_url": "https://github.com/tanbopiao/agent-community-gateway/actions/runs/48048738985",
+    "runs_per_day": {
+      "2026-11-30": 1,
+      "2026-12-01": 15,
+      "2026-12-02": 11,
+      "2026-12-03": 11,
+      "2026-12-04": 11,
+      "2026-12-05": 15,
+      "2026-12-06": 17,
+      "2026-12-07": 17,
+      "2026-12-08": 8
+    },
+    "sample_run_urls": [
+      "https://github.com/tanbopiao/agent-community-gateway/actions/runs/48048738985",
+      "https://github.com/tanbopiao/agent-community-gateway/actions/runs/48035156878",
+      "https://github.com/tanbopiao/agent-community-gateway/actions/runs/48018141882",
+      "https://github.com/tanbopiao/agent-community-gateway/actions/runs/48006900656",
+      "https://github.com/tanbopiao/agent-community-gateway/actions/runs/47996081077"
+    ]
+  },
+  "archive": {
+    "archive_files": [
+      {
+        "name": "2026-12-02.md",
+        "size": 5241
+      },
+      {
+        "name": "2026-12-03.md",
+        "size": 6415
+      },
+      {
+        "name": "2026-12-04.md",
+        "size": 4771
+      },
+      {
+        "name": "2026-12-05.md",
+        "size": 9409
+      },
+      {
+        "name": "2026-12-06.md",
+        "size": 4058
+      },
+      {
+        "name": "2026-12-07.md",
+        "size": 4428
+      },
+      {
+        "name": "2026-12-08.md",
+        "size": 4548
+      }
+    ],
+    "pending_proposals": 15,
+    "adjudications": 1,
+    "adjudication_rulings": [
+      {
+        "repo": "All-Hands-AI/OpenHands",
+        "ruling": "深拆归档",
+        "ruled_at": "2026-12-01"
+      }
+    ]
+  },
+  "verdict_note": "L5 判据锚点：进化内核无人值守按小时自治运行（A），产出每日进化档案（B）、候裁提案（C）并经裁决入册闭环（D）。连续绿班数与档案天数为主要证据指标。"
+}
