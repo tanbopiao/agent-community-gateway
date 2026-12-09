@@ -73,7 +73,7 @@
 
 ## 相关开源组件
 
-- [ath-sdk-python](https://github.com/tanbopiao/ath-sdk-python) — ATH 1.0 轻量 Python 客户端 SDK（纯标准库零依赖，`pip install athsdk`，含 CLI 自检与一步到位接入）
+- [ath-sdk-python](https://github.com/tanbopiao/ath-sdk-python) — ATH 1.0 轻量 Python 客户端 SDK（纯标准库零依赖，`pip install ath-sdk-python`，含 CLI 自检与一步到位接入）
 - [constraint-runtime](https://github.com/tanbopiao/constraint-runtime) — 约束运行时组件集（多类组件＋标准管线）
 - [agent-eval-engine](https://pypi.org/project/agent-eval-engine/) — 可验证评测引擎（PyPI / 官方 MCP Registry）
 
