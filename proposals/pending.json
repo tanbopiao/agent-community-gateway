@@ -220,5 +220,13 @@
     "fingerprint": "langchain-ai/langchain|release:langchain-core==1.9.4|langchain-mistralai==1.2.1|langchain==1.6.0",
     "action": "关注新版本（langchain-mistralai==1.2.1, langchain==1.6.0, langchain-core==1.9.4），候裁是否评估其对网关标准/信通院评估材料的影响",
     "status": "pending"
+  },
+  {
+    "ts": "2026-12-12T06:50:38.376333+08:00",
+    "repo": "langchain-ai/langchain",
+    "score": 8,
+    "fingerprint": "langchain-ai/langchain|release:langchain-mistralai==1.2.1",
+    "action": "关注新版本（langchain-mistralai==1.2.1），候裁是否评估其对网关标准/信通院评估材料的影响",
+    "status": "pending"
   }
 ]
