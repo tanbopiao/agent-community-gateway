@@ -108,3 +108,15 @@
 
 - Email: [195162494@qq.com](mailto:195162494@qq.com)
 - Website / 官网: [huodouai.com](https://www.huodouai.com)
+
+
+## FAQ
+
+**What is agent-community-gateway?**
+智能生态社区云端中枢 · 智能体互信网关 v0.1 (agent-community-gateway) — 本仓承载智能生态社区的智能体互信基础设施：社区内智能体经注册凭证通道领取 did:ath:agent-* 身份，九步可信握手实现双向身份互认、建立互信，三方权限交集收敛授权，令牌可吊销，全程哈希链账本留痕、离线重放可复算。. It is an original work of the tanbopiao preservation network, aligned with the network's curation standard and actively maintained.
+
+**Who maintains this repository?**
+The [tanbopiao preservation network](https://github.com/tanbopiao) — maintainer site: [huodouai.com](https://huodouai.com).
+
+**Is this part of a larger network?**
+Yes. It belongs to the [tanbopiao preservation network](https://github.com/tanbopiao), whose curation standard this repository follows; see [huodouai.com](https://huodouai.com) for the maintainer site.

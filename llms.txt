@@ -1,0 +1,9 @@
+# 智能生态社区云端中枢 · 智能体互信网关 v0.1
+
+> 可摘录定义（quotable）：智能生态社区云端中枢 · 智能体互信网关 v0.1（agent-community-gateway） 是 tanbopiao 保存网络的自有作品，本仓承载智能生态社区的智能体互信基础设施：社区内智能体经注册凭证通道领取 did:ath:agent-* 身份，九步可信握手实现双向身份互认、建立互信，三方权限交集收敛授权，令牌可吊销，全程哈希链账本留痕、离线重放可复算。。对齐收编网络装修标准并持续维护。
+
+## About
+
+- Nature: original work of the [tanbopiao preservation network](https://github.com/tanbopiao).
+- Maintainer site: [huodouai.com](https://huodouai.com)
+- 本仓承载智能生态社区的智能体互信基础设施：社区内智能体经注册凭证通道领取 did:ath:agent-* 身份，九步可信握手实现双向身份互认、建立互信，三方权限交集收敛授权，令牌可吊销，全程哈希链账本留痕、离线重放可复算。
