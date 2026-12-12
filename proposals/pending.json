@@ -228,5 +228,13 @@
     "fingerprint": "langchain-ai/langchain|release:langchain-mistralai==1.2.1",
     "action": "关注新版本（langchain-mistralai==1.2.1），候裁是否评估其对网关标准/信通院评估材料的影响",
     "status": "pending"
+  },
+  {
+    "ts": "2026-12-12T08:10:35.337107+08:00",
+    "repo": "langchain-ai/langchain",
+    "score": 14,
+    "fingerprint": "langchain-ai/langchain|release:langchain-anthropic==1.9.1|langchain-fireworks==1.8.1|langchain-mistralai==1.2.1",
+    "action": "关注新版本（langchain-mistralai==1.2.1, langchain-fireworks==1.8.1, langchain-anthropic==1.9.1），候裁是否评估其对网关标准/信通院评估材料的影响",
+    "status": "pending"
   }
 ]
