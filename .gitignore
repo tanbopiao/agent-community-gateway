@@ -9,3 +9,12 @@ __pycache__/
 .nfs*
 # 自愈轮运行时留痕（归档进 selfheal-archive 分支，main 不入库）
 selfheal/
+
+# --- 敏感文件防提交（2026-12-18 安全收敛）---
+.env
+.env.*
+*.key
+*.pem
+*.p12
+*.pfx
+
