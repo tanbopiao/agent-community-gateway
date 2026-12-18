@@ -30,7 +30,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REPO = "tanbopiao/agent-community-gateway"
 WORKFLOW = "evolve.yml"
 ARCHIVE_BRANCH = "origin/archive"
-KERNEL_TOKEN_PATH = "/root/workspace/.kernel/github.classic.tanbopiao.token"
+KERNEL_TOKEN_PATH = os.environ.get("KERNEL_TOKEN_PATH", "~/.kernel/token")
 REPORTS_DIR = os.path.join(ROOT, "reports")
 
 CST = timezone(timedelta(hours=8))
