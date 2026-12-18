@@ -308,5 +308,13 @@
     "fingerprint": "langchain-ai/langchain|release:langchain-openai==1.8.11",
     "action": "关注新版本（langchain-openai==1.8.11），候裁是否评估其对网关标准/信通院评估材料的影响",
     "status": "pending"
+  },
+  {
+    "ts": "2026-12-18T17:14:23.506852+08:00",
+    "repo": "modelcontextprotocol/servers",
+    "score": 8,
+    "fingerprint": "modelcontextprotocol/servers|release:v2.9.0",
+    "action": "关注新版本（v2.9.0），候裁是否评估其对网关标准/信通院评估材料的影响",
+    "status": "pending"
   }
 ]
