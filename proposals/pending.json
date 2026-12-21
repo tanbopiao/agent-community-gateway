@@ -332,5 +332,13 @@
     "fingerprint": "langchain-ai/langchain|release:langchain-fireworks==1.8.2",
     "action": "关注新版本（langchain-fireworks==1.8.2），候裁是否评估其对网关标准/信通院评估材料的影响",
     "status": "pending"
+  },
+  {
+    "ts": "2026-12-21T16:33:46.547783+08:00",
+    "repo": "langchain-ai/langchain",
+    "score": 20,
+    "fingerprint": "langchain-ai/langchain|release:langchain-anthropic==1.9.2|langchain-core==1.9.6|langchain-fireworks==1.8.3|langchain-openrouter==0.3.1|langchain==1.7.1",
+    "action": "关注新版本（langchain==1.7.1, langchain-openrouter==0.3.1, langchain-fireworks==1.8.3, langchain-core==1.9.6, langchain-anthropic==1.9.2），候裁是否评估其对网关标准/信通院评估材料的影响",
+    "status": "pending"
   }
 ]
