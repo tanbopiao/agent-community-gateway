@@ -4,7 +4,7 @@
 evolve-kernel 寄生内核 · 采集器/判读器/归档器/提案器
 流程：读 watchlist.json -> 逐仓调 GitHub 公开 API 取最近动态 -> 规则打分 ->
      高价值仓（得分>=5）交思考核 Xing4.1 语义判读 -> 生成 markdown 档案
-     archive/YYYY-MM-DD.md -> 高价值判读自动生成候裁提案（proposals/，含建议
+     archive/YYYY-MM-DD.md -> 高价值判读自动生成待评估提案（proposals/，含建议
      动作与依据，pending.json 台账只增不覆盖，指纹去重防重复提案）
 提交：本脚本只负责落盘，git 提交由 .github/workflows/evolve.yml 统一执行——
      档案与提案提交到独立 archive 分支，main 保持只读稳定（评审锚定基线）。
@@ -26,14 +26,14 @@ PROPOSALS_DIR = os.path.join(ROOT, "proposals")
 # 裁决册口径（2026-12-02）：proposals/adjudications.json 只增不覆盖，每条记
 # {fingerprint, repo, ruling, ruled_at, source}。读账合并视图：台账（pending.json）
 # 与裁决册取并集——指纹已裁或仓级已裁（该仓最新一条裁决非「重开观察」）的案子
-# 不再进候裁清单；重开观察须新增裁决册条目，不改写旧条目。
+# 不再进待评估清单；重开观察须新增裁决册条目，不改写旧条目。
 
 # 思考核（天翼 Xing4.1-Preview，OpenAI 兼容接口；免费额度至 2026-12-30）
 XING41_BASE = "https://api-maas.teleai.com.cn/v1"
 XING41_MODEL = "Xing4.1-Preview"
 XING41_MAX_TOKENS = 8192  # 思考型输出，max_tokens 须 >= 8192
 
-# 关键词加分表（判读器规则，候宗源裁决后可调）
+# 关键词加分表（判读器规则，评审后可调）
 KEYWORDS = ["architecture", "kernel", "breaking", "redesign", "rewrite", "major"]
 
 CST = timezone(timedelta(hours=8))
@@ -288,7 +288,7 @@ def load_pending_fingerprints() -> set:
 
 
 def append_pending(item: dict):
-    """台账只追加不删改（条目永不移除，状态由宗源裁决后另行更新）。"""
+    """台账只追加不删改（条目永不移除，状态经评审裁决后另行更新）。"""
     path = os.path.join(PROPOSALS_DIR, "pending.json")
     data = []
     if os.path.exists(path):
@@ -306,10 +306,10 @@ def append_pending(item: dict):
 
 
 def suggest_action(entry: dict) -> str:
-    """按动态类型给建议动作（确定性规则，候宗源当次令后才执行）。"""
+    """按动态类型给建议动作（确定性规则，评审决策后才执行）。"""
     if entry["releases"]:
         tags = ", ".join(r["tag"] for r in entry["releases"])
-        return (f"关注新版本（{tags}），候裁是否评估其对网关标准/"
+        return (f"关注新版本（{tags}），待评估其对网关标准/"
                 f"信通院评估材料的影响")
     kw = set()
     for c in entry["commits"]:
@@ -318,14 +318,14 @@ def suggest_action(entry: dict) -> str:
             if k in low:
                 kw.add(k)
     if kw:
-        return (f"命中架构级关键词 {sorted(kw)}，候裁是否列入深扫/收编雷达")
+        return (f"命中架构级关键词 {sorted(kw)}，是否列入深扫观察雷达")
     return "持续观察，暂不建议动作"
 
 
 def render_proposal(entry: dict) -> str:
     now = datetime.now(CST)
     lines = [
-        f"## 候裁提案：{entry['repo']}",
+        f"## 待评估提案：{entry['repo']}",
         f"- 提出时间：{now.strftime('%Y-%m-%d %H:%M')} CST（evolve-kernel 自动生成）",
         f"- 得分：{entry['score']}（{'；'.join(entry['reasons']) or '无'}）",
     ]
@@ -338,13 +338,13 @@ def render_proposal(entry: dict) -> str:
         lines.append(f"- 依据：release [{rel['tag']}] {rel['url']}")
     for c in entry["commits"][:5]:
         lines.append(f"- 依据：commit {c['sha']} {c['message']} {c['url']}")
-    lines.append("- 状态：候宗源当次令，公开动作一个不做")
+    lines.append("- 状态：待评审决策，公开动作一个不做")
     lines.append("")
     return "\n".join(lines)
 
 
 def write_proposals(results: list) -> list:
-    """高价值判读 -> 候裁提案落盘（只增不覆盖，指纹去重＋裁决册合并视图）。
+    """高价值判读 -> 待评估提案落盘（只增不覆盖，指纹去重＋裁决册合并视图）。
     返回新提案条目。"""
     os.makedirs(PROPOSALS_DIR, exist_ok=True)
     seen = load_pending_fingerprints()
@@ -355,7 +355,7 @@ def write_proposals(results: list) -> list:
             continue
         fp = fingerprint(entry)
         if is_ruled(entry["repo"], fp, ruled):
-            log(f"提案跳过：{entry['repo']}（裁决册已裁，不进候裁清单）")
+            log(f"提案跳过：{entry['repo']}（裁决册已裁，不进待评估清单）")
             continue
         if fp in seen:
             log(f"提案去重跳过：{entry['repo']}（指纹已入台账）")
@@ -379,10 +379,10 @@ def write_proposals(results: list) -> list:
                 f.write("\n---\n\n" + block)
         else:
             with open(ppath, "w", encoding="utf-8") as f:
-                f.write(f"# 候裁提案 {datetime.now(CST).strftime('%Y-%m-%d')}\n\n" + block)
+                f.write(f"# 待评估提案 {datetime.now(CST).strftime('%Y-%m-%d')}\n\n" + block)
         seen.add(fp)
         new_items.append(item)
-        log(f"候裁提案已生成：{entry['repo']}（{item['action']}）")
+        log(f"待评估提案已生成：{entry['repo']}（{item['action']}）")
     return new_items
 
 
@@ -417,7 +417,7 @@ def main():
             f.write(content)
     log(f"档案落盘：{path}")
 
-    # 判读 -> 候裁提案回流闭环：高价值判读自动成提案，候宗源当次令
+    # 判读 -> 待评估提案回流闭环：高价值判读自动成提案，待评审决策
     proposals = write_proposals(results)
     ruled = load_adjudications()
     ruled_total = len(ruled["fingerprints"]) + len(ruled["repos"])

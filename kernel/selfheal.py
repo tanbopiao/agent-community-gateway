@@ -1,8 +1,8 @@
 """女蜗式自愈引擎（网关仓版）—— 双引擎拓扑修复状态机接入网关自身。
 
-道统出处：女娲补天（KL-ZC-006）；工程映射：天罡巡检发现，女蜗动手修复。
+出处意象：女娲补天；工程映射：巡检发现，自愈引擎动手修复。
 与璇玑谱内女蜗同门同纪律：应急链环堵瞬态（快，不可久驻），五层嵌套收永逸
-（修复提案走候裁流程，不自动执行高风险动作）。
+（修复提案走评审流程，不自动执行高风险动作）。
 
 探测对象（网关仓自身）：
   1. 仓内 JSON 完整性（kernel/watchlist.json、kernel/symbol_ledger.json、
@@ -12,7 +12,7 @@
 
 修复分级：
   - 应急链环（自动修）：JSON 损坏 → 从归档分支恢复上一完好版本，留痕快照；
-  - 五层嵌套（出提案）：修不了的 → 产出修复提案（留痕 + 摘要），衔接候裁流程。
+  - 五层嵌套（出提案）：修不了的 → 产出修复提案（留痕 + 摘要），衔接评审流程。
 
 留痕：selfheal/ 快照 JSON（时间戳命名，只增不覆盖）+ selfheal-log.jsonl 追加台账；
 归档分支 selfheal-archive（main 不入库，与 evolution-archive 同模式）。
@@ -112,7 +112,7 @@ def heal(failures):
                                   "reason": note})
         else:
             proposals.append({"target": f.get("target") or f["check"], "kind": f["kind"],
-                              "reason": f.get("detail", "超出应急链环能力，候裁")})
+                              "reason": f.get("detail", "超出应急链环能力，待评估")})
     return repaired, proposals
 
 

@@ -21,7 +21,7 @@ def write_json(path, data):
 class MergeRulingsTest(unittest.TestCase):
     def test_merge_adds_new_ruling(self):
         main = [{"fingerprint": "a||9aa6c2c3", "repo": "a", "ruling": "深拆归档",
-                 "ruled_at": "2026-12-01", "source": "宗源令"}]
+                 "ruled_at": "2026-12-01", "source": "项目决策"}]
         archive = []
         added = sync.merge_rulings(main, archive)
         self.assertEqual(len(added), 1)

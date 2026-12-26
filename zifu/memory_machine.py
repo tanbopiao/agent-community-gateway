@@ -303,7 +303,7 @@ def pack() -> str:
         "packed_at_str": fmt_ts(ts),
         "events_files": sorted(os.listdir(EVENTS_DIR)) if os.path.isdir(EVENTS_DIR) else [],
         "snapshots": {},
-        "note": "本包为冷备正本镜像，可推送魔搭私有仓 zongyuanroot/yuanji-works",
+        "note": "本包为冷备正本镜像，可推送魔搭私有仓冷备",
     }
     for name in sorted(os.listdir(SNAPSHOTS_DIR)):
         path = os.path.join(SNAPSHOTS_DIR, name)

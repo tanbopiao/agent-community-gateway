@@ -14,7 +14,7 @@ import semantic_ternary  # noqa: E402
 
 class TristateTest(unittest.TestCase):
     def test_position_mapping(self):
-        # 1107 号卷宗：天2生发 / 地0敛藏 / 人1中和
+        # 天2生发 / 地0敛藏 / 人1中和
         self.assertEqual(semantic_ternary.POSITION_TO_STATE, {"天": 2, "地": 0, "人": 1})
 
     def test_transition_through_pivot_allowed(self):
@@ -36,7 +36,7 @@ class TristateTest(unittest.TestCase):
         self.assertEqual(semantic_ternary.couple(1, 1), 1)
 
     def test_coupling_with_zhong_returns_xuanshu(self):
-        # G2 缺口候裁：1+0/1+2 输出态未封闭，返回悬置态不硬分配
+        # G2 缺口待定：1+0/1+2 输出态未封闭，返回悬置态不硬分配
         self.assertEqual(semantic_ternary.couple(1, 0), semantic_ternary.PENDING_STATE)
         self.assertEqual(semantic_ternary.couple(1, 2), semantic_ternary.PENDING_STATE)
 

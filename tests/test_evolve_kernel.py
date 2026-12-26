@@ -73,10 +73,10 @@ class MergedViewTests(unittest.TestCase):
             json.dump(data, f, ensure_ascii=False)
 
     def test_ruled_repo_skipped(self):
-        """仓级已裁（最新裁决非「重开观察」）不进候裁清单。"""
+        """仓级已裁（最新裁决非「重开观察」）不进待评估清单。"""
         self._write("adjudications.json", [
             {"fingerprint": "old-fp", "repo": "org/ruled",
-             "ruling": "深拆归档", "ruled_at": "2026-12-01", "source": "宗源令"}])
+             "ruling": "深拆归档", "ruled_at": "2026-12-01", "source": "项目决策"}])
         results = [entry(repo="org/ruled")]
         self.assertEqual(evolve.write_proposals(results), [])
         self.assertFalse(os.path.exists(os.path.join(self.tmp, "pending.json")))
@@ -85,18 +85,18 @@ class MergedViewTests(unittest.TestCase):
         """最新裁决为「重开观察」时该仓重新开放提案。"""
         self._write("adjudications.json", [
             {"fingerprint": "old-fp", "repo": "org/ruled",
-             "ruling": "深拆归档", "ruled_at": "2026-12-01", "source": "宗源令"},
+             "ruling": "深拆归档", "ruled_at": "2026-12-01", "source": "项目决策"},
             {"fingerprint": "", "repo": "org/ruled",
-             "ruling": "重开观察", "ruled_at": "2026-12-02", "source": "宗源令"}])
+             "ruling": "重开观察", "ruled_at": "2026-12-02", "source": "项目决策"}])
         results = [entry(repo="org/ruled")]
         items = evolve.write_proposals(results)
         self.assertEqual(len(items), 1)
 
     def test_ruled_fingerprint_skipped(self):
-        """指纹已裁不进候裁清单（同仓未裁指纹不受影响）。"""
+        """指纹已裁不进待评估清单（同仓未裁指纹不受影响）。"""
         self._write("adjudications.json", [
             {"fingerprint": "org/x|持续观察", "repo": "org/x",
-             "ruling": "归档", "ruled_at": "2026-12-02", "source": "宗源令"}])
+             "ruling": "归档", "ruled_at": "2026-12-02", "source": "项目决策"}])
         results = [entry(repo="org/x"), entry(repo="org/y")]
         items = evolve.write_proposals(results)
         self.assertEqual(len(items), 1)

@@ -1,7 +1,7 @@
 {
   "title": "L5 自治进化闭环证据报告",
   "generated_at": "2026-12-08T20:34:39+0800",
-  "scope": "tanbopiao/agent-community-gateway evolve.yml 每小时班（宗源 12-01 令）",
+  "scope": "tanbopiao/agent-community-gateway evolve.yml 每小时班（2026-12-01 项目决策）",
   "workflow_runs": {
     "total_runs": 106,
     "completed_sampled": 106,
@@ -71,5 +71,5 @@
       }
     ]
   },
-  "verdict_note": "L5 判据锚点：进化内核无人值守按小时自治运行（A），产出每日进化档案（B）、候裁提案（C）并经裁决入册闭环（D）。连续绿班数与档案天数为主要证据指标。"
+  "verdict_note": "L5 判据锚点：进化内核无人值守按小时自治运行（A），产出每日进化档案（B）、待评估提案（C）并经裁决入册闭环（D）。连续绿班数与档案天数为主要证据指标。"
 }

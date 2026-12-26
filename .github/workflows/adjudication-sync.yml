@@ -2,7 +2,7 @@ name: adjudication-sync
 
 on:
   schedule:
-    - cron: "50 * * * *"   # 每小时第 50 分跑一次（2026-12-03 宗源令：裁决册自动同步，云端兜底）
+    - cron: "50 * * * *"   # 每小时第 50 分跑一次（2026-12-03 项目决策：裁决册自动同步，云端兜底）
   workflow_dispatch: {}       # 支持手动触发
 
 permissions:

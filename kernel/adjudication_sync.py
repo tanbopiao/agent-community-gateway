@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-裁决册同步器 · main -> archive（只增不覆盖，2026-12-03 宗源令）
-职责：裁决录入正源在沙箱（宗源令 -> main 侧 proposals/adjudications.json），
+裁决册同步器 · main -> archive（只增不覆盖，2026-12-03 项目决策）
+职责：裁决录入正源在维护侧（决策 -> main 侧 proposals/adjudications.json），
      本脚本把 main 裁决册同步到 archive 分支，并给 pending.json 中已裁案子的
      台账条目补归档注记。由 .github/workflows/adjudication-sync.yml 每小时
      :50 调度；云端兜底脚本复用本模块的合并逻辑（只读比对，落后补写/报警）。

@@ -2,7 +2,7 @@ name: evolve
 
 on:
   schedule:
-    - cron: "23 * * * *"   # 每小时第 23 分跑一次（宗源 12-01 令）
+    - cron: "23 * * * *"   # 每小时第 23 分跑一次（2026-12-01 项目决策）
   workflow_dispatch: {}       # 支持手动触发
 
 permissions:

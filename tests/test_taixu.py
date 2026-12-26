@@ -14,7 +14,7 @@ import taixu  # noqa: E402
 
 class TristateTest(unittest.TestCase):
     def test_trigram_mapping(self):
-        # 1107 号卷宗＋2026-12-03 宗源令：天1阳生发 / 地-1阴敛藏 / 人0中枢和
+        # 2026-12-03 项目决策：天1阳生发 / 地-1阴敛藏 / 人0中枢和
         self.assertEqual(taixu.TRIGRAM_TO_STATE, {"天": 1, "地": -1, "人": 0})
 
     def test_state_constants(self):
@@ -42,7 +42,7 @@ class TristateTest(unittest.TestCase):
         self.assertEqual(taixu.couple(0, 0), 0)
 
     def test_coupling_with_zhong_returns_xuanshu(self):
-        # G2 缺口候裁：0+-1/0+1 输出态未封闭，返回悬枢不硬分配
+        # G2 缺口待定：0+-1/0+1 输出态未封闭，返回悬枢不硬分配
         self.assertEqual(taixu.couple(0, -1), taixu.XUANSHU)
         self.assertEqual(taixu.couple(0, 1), taixu.XUANSHU)
 

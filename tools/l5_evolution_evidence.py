@@ -7,7 +7,7 @@
     A. 工作流实跑   GitHub Actions evolve.yml 全量运行记录
                     （总班次、成功率、连续绿班、首末班时间）
     B. 归档产出     archive 分支归档文件（每日进化档案）
-    C. 提案台账     proposals/pending.json 候裁台账（只增不覆盖）
+    C. 提案台账     proposals/pending.json 待评估台账（只增不覆盖）
     D. 裁决闭环     proposals/adjudications.json 裁决册（提案→裁决→入册）
 
 口径：只读采集，不改任何运行状态；凭据走环境变量 GITHUB_TOKEN，
@@ -120,7 +120,7 @@ def collect_archive_branch(token: str) -> dict:
     except (urllib.error.URLError, urllib.error.HTTPError) as e:
         out["archive_error"] = f"archive 目录不可达: {e}"
 
-    # C/D. 候裁台账在 archive 分支（随班追加）；裁决册在 main（评审稳定基线）
+    # C/D. 待评估台账在 archive 分支（随班追加）；裁决册在 main（评审稳定基线）
     for ref, path, key in (("archive", "proposals/pending.json", "pending_proposals"),
                            ("main", "proposals/adjudications.json", "adjudications")):
         try:
@@ -146,12 +146,12 @@ def build_report() -> dict:
     report = {
         "title": "L5 自治进化闭环证据报告",
         "generated_at": datetime.now(CST).strftime("%Y-%m-%dT%H:%M:%S%z"),
-        "scope": f"{REPO} evolve.yml 每小时班（宗源 12-01 令）",
+        "scope": f"{REPO} evolve.yml 每小时班（2026-12-01 项目决策）",
         "workflow_runs": collect_workflow_runs(token),
         "archive": collect_archive_branch(token),
         "verdict_note": (
             "L5 判据锚点：进化内核无人值守按小时自治运行（A），"
-            "产出每日进化档案（B）、候裁提案（C）并经裁决入册闭环（D）。"
+            "产出每日进化档案（B）、待评估提案（C）并经裁决入册闭环（D）。"
             "连续绿班数与档案天数为主要证据指标。"
         ),
     }
@@ -193,7 +193,7 @@ def to_markdown(rep: dict) -> str:
     lines += [
         f"",
         f"## C/D. 提案与裁决闭环（main 基线）",
-        f"- 候裁台账条目：{b.get('pending_proposals', 0)}"
+        f"- 待评估台账条目：{b.get('pending_proposals', 0)}"
         f"{'（' + b['pending_proposals_error'] + '）' if b.get('pending_proposals_error') else ''}",
         f"- 裁决册条目：{b.get('adjudications', 0)}"
         f"{'（' + b['adjudications_error'] + '）' if b.get('adjudications_error') else ''}",

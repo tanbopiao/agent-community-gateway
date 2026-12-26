@@ -980,7 +980,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"ok": True})
 
         if self.path == "/ath/protected/truth:report":
-            # 三值真值状态编码接入 (2026-12-03, 宗源令): 真值上报受理口——
+            # 三值真值状态编码接入 (2026-12-03, 项目决策): 真值上报受理口——
             # 条目经 trival 七条校验, 合格追加真值账本 (只增不覆盖),
             # 位阶冲突条目受理但标记须人工审批; 漂移/硬判一律拒绝
             token = self._auth_bearer()
