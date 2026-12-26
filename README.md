@@ -39,7 +39,7 @@
 | [docs/客户端与平台配置样例.md](docs/客户端与平台配置样例.md) | Claude Desktop/Code、Cursor、Windsurf、Zed、Continue、ChatGPT、VS Code、Trae、Gemini CLI、Cherry Studio、CodeBuddy、Dify、Coze、百炼、千帆、智谱、Kimi、AgentCore、n8n 等客户端与平台的 MCP 配置样例 |
 | [docs/接入排错速查.md](docs/接入排错速查.md) | 401/403/409/503 等设计内拒绝路径速查：现象→原因→处置，含 A2A 通道报文错误与通用排查顺序 |
 | [docs/协议规范.md](docs/协议规范.md) | ATH 协议规范 v0.1 草案：端点清单、消息格式、scope、九步授权流程、错误码对照、安全模型与兼容性声明 |
-| [docs/宗源体系协议溯源提炼.md](docs/宗源体系协议溯源提炼.md) | 宗源体系协议溯源对照参考：三份登记册、七大协议族与网关可借鉴模式（仅对照参考，不构成依赖） |
+| [docs/协议溯源对照参考.md](docs/协议溯源对照参考.md) | 协议溯源对照参考：登记册、协议族与网关可借鉴模式（仅对照参考，不构成依赖） |
 | [docs/治理闭环提炼.md](docs/治理闭环提炼.md) | 治理闭环对照参考：任务清单、absent/drift 偏差口径与偏差入闭环模式（仅对照参考，不构成依赖） |
 | [docs/玉衡治理闭环提炼.md](docs/玉衡治理闭环提炼.md) | 玉衡治理闭环对照参考：七政清单、absent/drift 偏差口径与偏差入闭环模式（仅对照参考，不构成依赖） |
 
@@ -88,9 +88,9 @@
 
 本仓内置寄生进化内核（`kernel/`）：每小时由 GitHub Actions 自动执行一轮「采集→打分→语义判读→归档」，观察清单见 `kernel/watchlist.json`（MCP 生态、配套运行时与头部智能体框架）。得分 ≥5 的高价值仓由思考核产出带观点判读意见；思考核不可用时自动降级为纯规则打分。凭据全部走平台 Secrets（`XING41_API_KEY`），不入仓明文。标准与打分口径沿用进化内核 V1.0（准入/打分/档案/触发/告警/纪律六节）。
 
-> 档案与候裁提案沉淀在独立 `archive` 分支（`archive/`、`proposals/`，每小时自动追加）；`main` 分支保持只读稳定，作为部署与演进的锚定基线。
+> 档案与待评估提案沉淀在独立 `archive` 分支（`archive/`、`proposals/`，每小时自动追加）；`main` 分支保持只读稳定，作为部署与演进的锚定基线。
 
-> 火斗云智AIOS监控与管控（2026-12-03 起）：火斗云智AIOS每小时进化循环对本内核加做三项体检——archive 分支静默超 2 小时、`evolve.yml` 工作流失败、候裁提案积压（超 10 条或最老未裁超 48 小时），异常按既有规则升级告知。候裁提案纳入火斗云智AIOS裁决范围：低风险提案（纯观察归档、清单微调）由火斗云智AIOS直接裁决入 `proposals/adjudications.json`（只增不覆盖，经 PR 到 main 由 `adjudication-sync` 自动同步）；中高风险提案（watchlist 增删、涉敏感方向）经聊天确认后裁决。管控只经裁决册与 PR，不直改 `kernel/` 代码。
+> 火斗云智AIOS监控与管控（2026-12-03 起）：火斗云智AIOS每小时进化循环对本内核加做三项体检——archive 分支静默超 2 小时、`evolve.yml` 工作流失败、待评估提案积压（超 10 条或最老未裁超 48 小时），异常按既有规则升级告知。待评估提案纳入火斗云智AIOS裁决范围：低风险提案（纯观察归档、清单微调）由火斗云智AIOS直接裁决入 `proposals/adjudications.json`（只增不覆盖，经 PR 到 main 由 `adjudication-sync` 自动同步）；中高风险提案（watchlist 增删、涉敏感方向）经维护者确认后裁决。管控只经裁决册与 PR，不直改 `kernel/` 代码。
 
 ## 许可
 
