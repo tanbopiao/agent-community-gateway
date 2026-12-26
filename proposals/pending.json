@@ -348,5 +348,13 @@
     "fingerprint": "langchain-ai/langchain|release:langchain-anthropic==1.9.3",
     "action": "关注新版本（langchain-anthropic==1.9.3），候裁是否评估其对网关标准/信通院评估材料的影响",
     "status": "pending"
+  },
+  {
+    "ts": "2026-12-26T08:10:40.858366+08:00",
+    "repo": "modelcontextprotocol/servers",
+    "score": 8,
+    "fingerprint": "modelcontextprotocol/servers|release:v2.10.0",
+    "action": "关注新版本（v2.10.0），候裁是否评估其对网关标准/信通院评估材料的影响",
+    "status": "pending"
   }
 ]
