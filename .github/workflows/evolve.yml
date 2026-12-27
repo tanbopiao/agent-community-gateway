@@ -2,7 +2,7 @@ name: evolve
 
 on:
   schedule:
-    - cron: "23 * * * *"   # 每小时第 23 分跑一次（2026-12-01 项目决策）
+    - cron: "23 1,13 * * *"  # 每日两班（北京 09:23/21:23）；2026-12-27 降频止血 Actions 分钟额度
   workflow_dispatch: {}       # 支持手动触发
 
 permissions:
